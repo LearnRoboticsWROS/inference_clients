@@ -1,0 +1,7 @@
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+pyyaml==6.0.2
+boto3==1.42.30
+requests==2.32.5
+pymodbus==2.5.3
+onnx==1.17.0

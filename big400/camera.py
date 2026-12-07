@@ -201,3 +201,8 @@ def make_camera(cam_cfg):
     if cam_cfg.get("replay"):
         return ReplayCamera(cam_cfg["replay"], fps=cam_cfg.get("fps", 25.0))
     return HikCamera(cam_cfg["serial"], fps=cam_cfg["fps"], exposure_us=cam_cfg["exposure_us"], gain=cam_cfg["gain"])
+
+
+if __name__ == "__main__":      # python -m big400.camera  -> list the cameras the SDK can see
+    for index, serial, model, user_name in list_cameras()[0]:
+        print(f"index {index}: serial {serial}  model {model}  name '{user_name}'")

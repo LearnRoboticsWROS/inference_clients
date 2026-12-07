@@ -45,7 +45,7 @@ models:
   lip_cla:
     task: classify
     backend: tensorrt
-    engine: models/engines/lip_cla_patch_1.fp16.engine
+    engine: models/engines/lip_cla_patch_1.mixed.engine   # ViT: plain FP16 changes its answers, see README
     model_id: lip-crack-patch/1
   body:
     task: detect

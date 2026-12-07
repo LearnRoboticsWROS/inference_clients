@@ -325,16 +325,18 @@ class TrtClassifier(_TrtModel):
 
     def _preprocess(self, img):
         h, w = img.shape[:2]
-        planes = self._planes(img)
         if self.resize == "letterbox":
             nw, nh, px, py = _letterbox_dims(w, h, self.in_w, self.in_h)
         else:
             nw, nh, px, py = self.in_w, self.in_h, 0, 0
-        rs = [cv2.resize(p, (nw, nh)) for p in planes]            # uint8 resize, as the server does
+        # uint8 resize of the 3-channel image, exactly as the server does. On ARM, OpenCV rounds a
+        # 1-channel uint8 resize differently (+-1 grey level on ~10% of the pixels) and that is
+        # enough to move the output of this classifier by several points.
+        rs = cv2.resize(to_bgr(img), (nw, nh))
         x = np.empty((1, 3, self.in_h, self.in_w), np.float32)
         for c in range(3):                                        # RGB
             canvas = np.zeros((self.in_h, self.in_w), np.float32)
-            canvas[py:py + nh, px:px + nw] = rs[0] if len(rs) == 1 else rs[2 - c]
+            canvas[py:py + nh, px:px + nw] = rs[:, :, 2 - c]
             x[0, c] = (canvas * (1.0 / 255.0) - IMAGENET_MEAN[c]) / IMAGENET_STD[c]
         return x
 
