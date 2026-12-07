@@ -14,12 +14,13 @@ exec python -u body_client.py \
   --cam-index 0 \
   --api-url http://localhost:9001 \
   --api-key EC9puzE6crcRm7buAF1S \
-  --model big400-body-insp-before-cleaning-7cr8v/8 \
-  --th 0.70 \
+  --model big400-body-insp-before-cleaning-7cr8v/17 \
+  --th 0.72 \
   --trigger-file /tmp/body_go \
   --result-file /tmp/body_res \
   --save-on-defect \
   --bucket bewtr-bottle-defect-validation \
   --site nice \
   --station body \
-  # --headless
+  #--headless
+  #--force-upload \

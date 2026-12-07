@@ -49,7 +49,7 @@ INFER_MAX_W      = 1280
 INFER_EVERY_N    = 1
 
 DEFAULT_FPS      = 25.0
-DEFAULT_EXPO_US  = 10000.0
+DEFAULT_EXPO_US  = 8000.0
 DEFAULT_GAIN     = 0.0
 
 # ---------- AWS defaults ----------
