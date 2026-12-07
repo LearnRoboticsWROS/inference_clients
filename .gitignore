@@ -9,3 +9,8 @@ __pycache__/
 # windows leftovers
 System Volume Information/
 
+
+# edge-v2
+.venv-edge/
+models/
+config/secrets.env

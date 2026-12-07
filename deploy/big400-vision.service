@@ -1,0 +1,24 @@
+[Unit]
+Description=BIG400 vision service (cameras + inference + S3 upload)
+After=network.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=nvidia
+WorkingDirectory=/home/nvidia/big400_bottle_inspection/inference_clients
+EnvironmentFile=/home/nvidia/big400_bottle_inspection/inference_clients/config/secrets.env
+Environment=MVCAM_COMMON_RUNENV=/opt/MVS/lib
+Environment=LD_LIBRARY_PATH=/opt/MVS/lib/aarch64:/opt/MVS/lib:/usr/local/cuda/lib64
+Environment=PYTHONNOUSERSITE=1
+ExecStart=/home/nvidia/big400_bottle_inspection/inference_clients/.venv-edge/bin/python -u -m big400.vision
+Restart=always
+RestartSec=2
+# the service pings systemd while every station thread is alive; no ping for 60 s = restart
+WatchdogSec=60
+TimeoutStartSec=60
+TimeoutStopSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

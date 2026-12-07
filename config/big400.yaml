@@ -1,0 +1,93 @@
+# BIG400 inspection - single configuration file for the orchestrator and the vision service.
+# Edit, then restart the services:  scripts/v2.sh restart
+# Relative paths are resolved from the repository root.
+
+site: nice
+log_dir: ~/big400_logs            # orchestrator.log, vision.log, cycles.jsonl (one line per cycle)
+
+ipc:
+  socket: /tmp/big400/vision.sock # internal link orchestrator <-> vision (replaces /tmp/*_go, /tmp/*_res)
+
+orchestrator:
+  bind_ip: 0.0.0.0                # set 192.168.1.6 to accept the PLC network only
+  bind_port: 5020
+  cycle_timeout_s: 4.0            # safety net; each station answers at its own window_s
+  ack_timeout_s: 1.0
+  stations: [lip, body, body_cl]
+
+roboflow:                         # only used by models with backend: roboflow_http
+  api_url: http://localhost:9001
+  api_key_env: ROBOFLOW_API_KEY   # value in config/secrets.env (not in git)
+
+upload:                           # defect images to S3, asynchronous, with a local spool
+  enabled: true
+  bucket: bewtr-bottle-defect-validation
+  region: eu-north-1
+  spool_dir: ~/big400_spool
+  spool_max_mb: 2000
+
+preview:                          # last inspected frame of each station, as JPEG (see tools/viewer.py)
+  enabled: true
+  dir: /dev/shm/big400
+
+# ---------------------------------------------------------------------------- models
+# backend: tensorrt       engine built with tools/build_engine.py, runs inside the vision service
+# backend: roboflow_http  the Roboflow inference server (Docker), any Roboflow model; fallback
+# `confidence` is the threshold applied by the engine before the station rules. 0.40 is what
+# the Roboflow server applied in v1, where the clients never sent a threshold.
+models:
+  lip_det:
+    task: detect
+    backend: tensorrt
+    engine: models/engines/lip_det_da2vm_34.fp16.engine
+    model_id: big400-lip-insp-before-cleaning-da2vm/34
+    confidence: 0.40
+  lip_cla:
+    task: classify
+    backend: tensorrt
+    engine: models/engines/lip_cla_patch_1.fp16.engine
+    model_id: lip-crack-patch/1
+  body:
+    task: detect
+    backend: tensorrt
+    engine: models/engines/body_7cr8v_17.fp16.engine
+    model_id: big400-body-insp-before-cleaning-7cr8v/17
+    confidence: 0.40
+  body_cl:
+    task: detect
+    backend: tensorrt
+    engine: models/engines/bodycl_7cr8v_16.fp16.engine
+    model_id: big400-body-insp-before-cleaning-7cr8v/16
+    confidence: 0.40
+
+# ---------------------------------------------------------------------------- stations
+# window_s            hard deadline: the answer is sent at most window_s after the trigger
+# early_exit_on_nok   answer NOK as soon as a defect is confirmed (the result cannot change any more)
+# min_frames          fewer inspected frames than this = error, never OK
+stations:
+  lip:
+    type: lip_cascade
+    camera: {serial: DA7488439, fps: 35.0, exposure_us: 10000, gain: 0}     # "Lip Camera"
+    window_s: 3.5
+    roi: [0.00, 0.04, 0.46, 0.98]     # x0, y0, x1, y1 as fractions of the frame
+    detector: lip_det
+    classifier: lip_cla
+    det_th: 0.03                      # candidates >= det_th (after the engine `confidence` above)
+    cla_nok_th: 0.50
+    top_k: 3
+    patch_margin: 0.35
+    patch_size: 224
+  body:
+    type: detect
+    camera: {serial: DA7572735, fps: 25.0, exposure_us: 10000, gain: 0}     # "Body Camera"
+    window_s: 3.0
+    detector: body
+    threshold: 0.72
+    ok_classes: [logo, logo_front]
+  body_cl:
+    type: detect
+    camera: {serial: DA7572725, fps: 25.0, exposure_us: 8000, gain: 0}      # "Body Camera-CL"
+    window_s: 3.0
+    detector: body_cl
+    threshold: 0.60
+    ok_classes: [logo, logo_front]

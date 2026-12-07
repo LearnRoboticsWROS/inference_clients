@@ -1,0 +1,20 @@
+[Unit]
+Description=BIG400 orchestrator (Modbus TCP server for the PLC)
+After=network.target
+# independent from the vision service on purpose: it must keep answering the PLC
+# (heartbeat, status bits, ERROR) while the vision service restarts
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=nvidia
+WorkingDirectory=/home/nvidia/big400_bottle_inspection/inference_clients
+Environment=PYTHONNOUSERSITE=1
+ExecStart=/home/nvidia/big400_bottle_inspection/inference_clients/.venv-edge/bin/python -u -m big400.orchestrator
+Restart=always
+RestartSec=1
+WatchdogSec=30
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# BIG400 v2 stack (big400.vision + big400.orchestrator) without systemd.
+#   scripts/v2.sh start | stop | restart | status | logs
+# For unattended production use the systemd units in deploy/ instead (auto restart, start at boot).
+set -u
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.."; pwd)"
+RUN=/tmp/big400; LOGS="$HOME/big400_logs"
+PY="$REPO/.venv-edge/bin/python"
+mkdir -p "$RUN" "$LOGS"; cd "$REPO"
+
+env_setup() {
+  set -a; [ -f config/secrets.env ] && . config/secrets.env; set +a
+  export MVCAM_COMMON_RUNENV=/opt/MVS/lib
+  export LD_LIBRARY_PATH="/opt/MVS/lib/aarch64:/opt/MVS/lib:/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
+  export PYTHONPATH="$REPO"          # do not inherit ROS / user site-packages
+  export PYTHONNOUSERSITE=1
+}
+alive() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+
+start() {
+  if pgrep -f "lip_client|body_client|body_cl_client|orchestrator_modbus" >/dev/null; then
+    echo "the v1 stack is running (tmux session big400?). Stop it first: tmux kill-session -t big400"; exit 1
+  fi
+  env_setup
+  for svc in vision orchestrator; do
+    if alive $svc; then echo "$svc already running (pid $(cat $RUN/$svc.pid))"; continue; fi
+    setsid nohup "$PY" -u -m big400.$svc "$@" >> "$LOGS/$svc.out" 2>&1 < /dev/null &
+    echo $! > "$RUN/$svc.pid"; echo "$svc started (pid $!)"
+  done
+}
+stop() {
+  for svc in orchestrator vision; do
+    if alive $svc; then
+      pid=$(cat "$RUN/$svc.pid"); kill "$pid" 2>/dev/null
+      for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+      kill -9 "$pid" 2>/dev/null; echo "$svc stopped"
+    fi
+    rm -f "$RUN/$svc.pid"
+  done
+}
+status() {
+  for svc in vision orchestrator; do
+    alive $svc && echo "$svc: running (pid $(cat $RUN/$svc.pid))" || echo "$svc: stopped"
+  done
+  echo "--- last vision log lines"; tail -n 6 "$LOGS/vision.log" 2>/dev/null
+  echo "--- last cycles"; tail -n 5 "$LOGS/orchestrator.log" 2>/dev/null | grep cycle
+}
+case "${1:-status}" in
+  start) shift; start "$@";;
+  stop) stop;;
+  restart) stop; shift; start "$@";;
+  status) status;;
+  logs) tail -F "$LOGS/vision.log" "$LOGS/orchestrator.log";;
+  *) echo "usage: $0 start|stop|restart|status|logs"; exit 2;;
+esac
