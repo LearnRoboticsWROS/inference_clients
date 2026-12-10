@@ -132,7 +132,7 @@ del PLC ha sempre la precedenza e fermarla non cambia nulla per il PLC.
 | Report | matrice di confusione e limiti di confidenza di una sessione | – |
 
 Uso della scheda Validazione: dare un nome alla sessione, indicare se si stanno passando bottiglie
-difettate o buone (vale per tutti i cicli seguenti, si cambia con `D` / `B`), far partire i cicli dal
+difettate o buone (vale per tutti i cicli seguenti, si cambia con `D` / `G`), far partire i cicli dal
 PLC. Un ciclo sbagliato compare in rosso: lo si seleziona, si scorrono le foto (`←` `→`), si disegna
 il box sul difetto e si salva (`S`); per un falso positivo si salva la foto "senza difetti" (`N`).
 `X` annulla un ciclo fatto per errore.

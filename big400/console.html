@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en" translate="no">
 <head>
 <meta charset="utf-8">
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BIG400 console</title>
 <style>
@@ -51,9 +52,9 @@
 <header>
   <h1>BIG400</h1>
   <nav>
-    <button data-tab="val" class="on">Validazione</button>
-    <button data-tab="man">Inferenza manuale</button>
-    <button data-tab="cap">Cattura foto</button>
+    <button data-tab="val" class="on">Validation</button>
+    <button data-tab="man">Manual inference</button>
+    <button data-tab="cap">Capture</button>
     <button data-tab="rep">Report</button>
   </nav>
   <span id="st-pills"></span>
@@ -66,28 +67,28 @@
   <div class="panel" style="margin-bottom:12px">
     <div class="row" style="align-items:center">
       <span id="sess-off">
-        Sessione: <input type="text" id="sess-name" placeholder="es. sviluppo_1" size="16">
-        <button class="b pri" id="sess-start">Avvia</button>
-        <span class="dim small">Con una sessione aperta ogni ciclo del PLC viene registrato e contato.</span>
+        Session: <input type="text" id="sess-name" placeholder="e.g. dev_1" size="16">
+        <button class="b pri" id="sess-start">Start</button>
+        <span class="dim small">While a session is open every PLC cycle is recorded and counted.</span>
       </span>
       <span id="sess-on" style="display:none">
-        Sessione <b id="sess-label"></b>
-        &nbsp; Bottiglie che sto passando:
-        <button class="b def" data-def="defect">Difettate <span class="kbd">D</span></button>
-        <button class="b good" data-def="good">Buone <span class="kbd">B</span></button>
-        <button class="b" data-def="">Decido ogni volta</button>
-        &nbsp; <button class="b" id="sess-stop">Chiudi sessione</button>
+        Session <b id="sess-label"></b>
+        &nbsp; Bottles I am passing now:
+        <button class="b def" data-def="defect">Defective <span class="kbd">D</span></button>
+        <button class="b good" data-def="good">Good <span class="kbd">G</span></button>
+        <button class="b" data-def="">Ask each time</button>
+        &nbsp; <button class="b" id="sess-stop">Close session</button>
       </span>
       <span id="sess-sum" class="dim" style="margin-left:auto"></span>
     </div>
   </div>
-  <div id="banner">In attesa di un ciclo<small>Il risultato dell'ultimo ciclo del PLC compare qui.</small></div>
+  <div id="banner">Waiting for a cycle<small>The result of the last PLC cycle appears here.</small></div>
   <div class="row">
     <div class="panel" style="flex:0 1 560px">
-      <div class="small dim" style="margin-bottom:6px">Ultimo ciclo selezionato:
-        <span class="kbd">D</span> è difettata &nbsp; <span class="kbd">B</span> è buona &nbsp; <span class="kbd">X</span> annulla ciclo &nbsp; <span class="kbd">↑</span><span class="kbd">↓</span> scorri</div>
+      <div class="small dim" style="margin-bottom:6px">Selected cycle:
+        <span class="kbd">D</span> is defective &nbsp; <span class="kbd">G</span> is good &nbsp; <span class="kbd">X</span> void cycle &nbsp; <span class="kbd">↑</span><span class="kbd">↓</span> move</div>
       <div class="scroll"><table>
-        <thead><tr><th>ora</th><th>n.</th><th>lip</th><th>body</th><th>realtà</th><th>esito</th><th>etich.</th></tr></thead>
+        <thead><tr><th>time</th><th>no.</th><th>lip</th><th>body</th><th>truth</th><th>outcome</th><th>labels</th></tr></thead>
         <tbody id="val-rows"></tbody>
       </table></div>
     </div>
@@ -99,17 +100,17 @@
 <section id="tab-man">
   <div class="panel" style="margin-bottom:12px">
     <div class="row" style="align-items:center">
-      Telecamera <select id="man-st"></select>
-      Durata (s) <input type="number" id="man-win" step="0.5" min="0.5" max="10" style="width:80px">
-      <button class="b pri" id="man-go">Avvia inferenza <span class="kbd">spazio</span></button>
+      Camera <select id="man-st"></select>
+      Duration (s) <input type="number" id="man-win" step="0.5" min="0.5" max="10" style="width:80px">
+      <button class="b pri" id="man-go">Run inference <span class="kbd">space</span></button>
       <span id="man-msg" class="dim"></span>
     </div>
   </div>
   <div class="row">
     <div class="panel" style="flex:0 1 480px">
-      <div id="man-sum" style="margin-bottom:8px" class="dim">Nessuna inferenza ancora.</div>
+      <div id="man-sum" style="margin-bottom:8px" class="dim">No inference yet.</div>
       <div class="scroll"><table>
-        <thead><tr><th>foto</th><th>difetti</th><th>classi</th></tr></thead>
+        <thead><tr><th>photo</th><th>defects</th><th>classes</th></tr></thead>
         <tbody id="man-rows"></tbody>
       </table></div>
     </div>
@@ -121,19 +122,19 @@
 <section id="tab-cap">
   <div class="panel" style="margin-bottom:12px">
     <div class="row" style="align-items:center">
-      Telecamera <select id="cap-st"></select>
-      <button class="b pri" id="cap-go">Scatta <span class="kbd">spazio</span></button>
-      <label><input type="checkbox" id="cap-full"> salva anche il frame intero (10 MP)</label>
+      Camera <select id="cap-st"></select>
+      <button class="b pri" id="cap-go">Take photo <span class="kbd">space</span></button>
+      <label><input type="checkbox" id="cap-full"> also save the full frame (10 MP)</label>
       <span id="cap-msg" class="dim"></span>
     </div>
   </div>
   <div class="row">
     <img id="live" alt="live">
     <div class="panel" style="min-width:320px">
-      <div>Foto salvate oggi: <b id="cap-count">0</b></div>
+      <div>Photos saved today: <b id="cap-count">0</b></div>
       <div class="small dim" id="cap-dir"></div>
       <div class="small" id="cap-last" style="margin-top:8px"></div>
-      <div class="small dim" style="margin-top:10px">Le foto restano solo sulla Jetson (niente AWS).<br>È l'immagine che vede il modello (zona ritagliata).</div>
+      <div class="small dim" style="margin-top:10px">Photos stay on the Jetson only (no AWS).<br>This is the image the model sees (cropped region).</div>
     </div>
   </div>
 </section>
@@ -142,8 +143,8 @@
 <section id="tab-rep">
   <div class="panel" style="margin-bottom:12px">
     <div class="row" style="align-items:center">
-      Sessione <select id="rep-name"></select> <button class="b" id="rep-go">Aggiorna</button>
-      <button class="b" id="sync-go">Carica ora il dataset su S3</button>
+      Session <select id="rep-name"></select> <button class="b" id="rep-go">Refresh</button>
+      <button class="b" id="sync-go">Upload the dataset to S3 now</button>
       <span class="dim small" id="sync-info"></span>
     </div>
   </div>
@@ -161,7 +162,7 @@ const api = async (path, body) => {
 };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hhmmss = t => t ? new Date(t * 1000).toTimeString().slice(0, 8) : "";
-const pct = v => v == null ? "n/d" : (100 * v).toFixed(2) + "%";
+const pct = v => v == null ? "n/a" : (100 * v).toFixed(2) + "%";
 let S = /*STATE0*/null, tab = "val", selId = null, followLast = true;
 
 // ------------------------------------------------------------------ tabs
@@ -179,7 +180,7 @@ class Viewer {
     this.root = root;
     root.innerHTML = `
       <div class="row" style="align-items:center;margin-bottom:6px">
-        <b class="v-title">Nessun ciclo selezionato</b>
+        <b class="v-title">No cycle selected</b>
         <select class="v-st" style="display:none"></select>
         <span class="v-info dim small"></span>
       </div>
@@ -187,16 +188,16 @@ class Viewer {
       <div class="strip"></div>
       <div class="row" style="align-items:center">
         <button class="b v-prev">◀</button><button class="b v-next">▶</button>
-        <label><input type="checkbox" class="v-model" checked> box del modello</label>
+        <label><input type="checkbox" class="v-model" checked> model boxes</label>
         <span style="margin-left:auto"></span>
-        Classe <select class="v-cls"></select>
-        <button class="b v-undo">Togli ultimo box</button>
-        <button class="b pri v-save">Salva etichette <span class="kbd">S</span></button>
-        <button class="b v-null">Salva senza difetti <span class="kbd">N</span></button>
-        <button class="b v-del">Elimina etichetta</button>
+        Class <select class="v-cls"></select>
+        <button class="b v-undo">Remove last box</button>
+        <button class="b pri v-save">Save labels <span class="kbd">S</span></button>
+        <button class="b v-null">Save as no defect <span class="kbd">N</span></button>
+        <button class="b v-del">Delete label</button>
       </div>
-      <div class="small dim" style="margin-top:6px">Disegna un box trascinando col tasto sinistro. Rotella = zoom, tasto destro o centrale = sposta, doppio clic = vista intera.
-        <span class="kbd">←</span><span class="kbd">→</span> cambia foto. Barra: giallo = candidato scartato dal classificatore, rosso = difetto, base blu = etichettata da te.</div>
+      <div class="small dim" style="margin-top:6px">Draw a box by dragging with the left button. Wheel = zoom, right or middle button = pan, double click = fit.
+        <span class="kbd">←</span><span class="kbd">→</span> change photo. Strip: yellow = candidate rejected by the classifier, red = defect, blue base = labelled by you.</div>
       <div class="v-msg small" style="margin-top:4px"></div>`;
     this.cv = root.querySelector("canvas"); this.ctx = this.cv.getContext("2d");
     this.detail = null; this.st = null; this.i = 0; this.img = null; this.boxes = []; this.dirty = false;
@@ -231,7 +232,7 @@ class Viewer {
     const d = await api("/api/cycle?id=" + encodeURIComponent(id));
     const sts = Object.keys(d.stations || {});
     this.detail = d; this.id = id;
-    if (!sts.length) { this.st = null; this.img = null; this.q(".v-title").textContent = "Ciclo senza foto registrate"; this.q(".strip").innerHTML = ""; this.draw(); return; }
+    if (!sts.length) { this.st = null; this.img = null; this.q(".v-title").textContent = "No recorded photos for this cycle"; this.q(".strip").innerHTML = ""; this.draw(); return; }
     this.st = sts.includes(prefSt) ? prefSt : (sts.includes(this.st) ? this.st : sts[0]);
     const sel = this.q(".v-st"); sel.innerHTML = sts.map(s => `<option>${esc(s)}</option>`).join(""); sel.value = this.st;
     sel.style.display = sts.length > 1 ? "" : "none";
@@ -249,20 +250,20 @@ class Viewer {
   strip() {
     const lab = this.labels;
     this.q(".strip").innerHTML = this.frames.map((f, k) =>
-      `<i data-k="${k}" title="foto ${k + 1}" class="${f.defect ? "d" : ((f.cands || []).length ? "c" : "")} ${lab[k] ? "l" : ""} ${k === this.i ? "cur" : ""}"></i>`).join("");
+      `<i data-k="${k}" title="photo ${k + 1}" class="${f.defect ? "d" : ((f.cands || []).length ? "c" : "")} ${lab[k] ? "l" : ""} ${k === this.i ? "cur" : ""}"></i>`).join("");
     this.q(".strip").querySelectorAll("i").forEach(el => el.onclick = () => this.go(+el.dataset.k));
   }
   go(k, force) {
     const n = this.frames.length; if (!n) return;
     k = Math.max(0, Math.min(n - 1, k));
-    if (this.dirty && !force && k !== this.i && !confirm("Ci sono box non salvati su questa foto. Li scarto?")) return;
+    if (this.dirty && !force && k !== this.i && !confirm("There are unsaved boxes on this photo. Discard them?")) return;
     this.i = k; this.dirty = false;
     const lab = this.labels[k];
     this.boxes = lab ? lab.boxes.map(b => ({...b})) : [];
     const f = this.frames[k], m = this.detail.stations[this.st];
     const defs = (f.defects || []).map(d => `${d.class} ${d.confidence.toFixed(2)}${d.cla_conf != null ? " / NOK " + d.cla_conf.toFixed(2) : ""}`).join(", ");
-    this.q(".v-info").textContent = `foto ${k + 1} di ${n} · t=${Math.round(f.t_ms)} ms · ${defs ? "difetti: " + defs : "nessun difetto per il modello"}` +
-      (lab ? (lab.null ? " · ETICHETTATA: senza difetti" : ` · ETICHETTATA: ${lab.boxes.length} box`) : "");
+    this.q(".v-info").textContent = `photo ${k + 1} of ${n} · t=${Math.round(f.t_ms)} ms · ${defs ? "defects: " + defs : "no defect for the model"}` +
+      (lab ? (lab.null ? " · LABELLED: no defect" : ` · LABELLED: ${lab.boxes.length} box`) : "");
     this.strip();
     const img = new Image(), id = this.id, st = this.st;
     img.onload = () => { if (id === this.id && st === this.st && k === this.i) { const first = !this.img || this.img.width !== img.width || this.img.height !== img.height; this.img = img; if (first) this.fit(); this.draw(); } };
@@ -325,25 +326,25 @@ class Viewer {
   msg(t, bad) { const m = this.q(".v-msg"); m.textContent = t; m.style.color = bad ? "var(--nok)" : "var(--ok)"; }
   async save(asNull) {
     if (!this.img) return;
-    if (!asNull && !this.boxes.length) { this.msg("Disegna almeno un box, oppure usa «Salva senza difetti».", true); return; }
-    if (asNull && this.boxes.length && !confirm("Salvo senza difetti e scarto i box disegnati?")) return;
+    if (!asNull && !this.boxes.length) { this.msg("Draw at least one box, or use «Save as no defect».", true); return; }
+    if (asNull && this.boxes.length && !confirm("Save as no defect and discard the drawn boxes?")) return;
     const r = await api("/api/label", {id:this.id, st:this.st, i:this.i, boxes:asNull ? [] : this.boxes});
-    if (!r.ok) { this.msg(r.note || "errore", true); return; }
+    if (!r.ok) { this.msg(r.note || "error", true); return; }
     this.detail.labels[this.st] = this.detail.labels[this.st] || {};
     this.detail.labels[this.st][this.i] = {boxes:r.label.boxes, null:r.label.null};
-    this.dirty = false; this.msg(`Salvata: ${r.label.name} (${r.label.null ? "senza difetti" : r.label.boxes.length + " box"}, ${r.label.files.length} file)`);
+    this.dirty = false; this.msg(`Saved: ${r.label.name} (${r.label.null ? "no defect" : r.label.boxes.length + " box"}, ${r.label.files.length} files)`);
     this.go(this.i, true); poll();
   }
   async unlabel() {
     if (!this.labels[this.i]) return;
     await api("/api/unlabel", {id:this.id, st:this.st, i:this.i});
-    delete this.detail.labels[this.st][this.i]; this.dirty = false; this.msg("Etichetta eliminata."); this.go(this.i, true); poll();
+    delete this.detail.labels[this.st][this.i]; this.dirty = false; this.msg("Label deleted."); this.go(this.i, true); poll();
   }
 }
 const vVal = new Viewer($("#val-viewer")), vMan = new Viewer($("#man-viewer"));
 
 // ------------------------------------------------------------------ state polling
-const OUT = {TP:"preso", TN:"corretto", FN:"FALSO NEGATIVO", FP:"FALSO POSITIVO", ERR:"errore"};
+const OUT = {TP:"caught", TN:"correct", FN:"FALSE NEGATIVE", FP:"FALSE POSITIVE", ERR:"error"};
 function rowsOf() { return S ? (S.session ? S.session.rows : S.recent.filter(c => c.mode === "plc")) : []; }
 function renderVal() {
   const s = S.session, rows = rowsOf();
@@ -352,18 +353,18 @@ function renderVal() {
     $("#sess-label").textContent = s.name + " (" + s.judged.join("+") + ")";
     $$("#sess-on button[data-def]").forEach(b => b.classList.toggle("on", b.dataset.def === s.default_truth));
     const m = s.summary;
-    $("#sess-sum").innerHTML = `difettate ${m.n_defect}: mancate <b class="${m.FN ? "NOK" : "OK"}">${m.FN}</b> · buone ${m.n_good}: scartate <b class="${m.FP ? "NOK" : "OK"}">${m.FP}</b>` +
-      (m.ERR_defect + m.ERR_good ? ` · errori ${m.ERR_defect + m.ERR_good}` : "") + (m.no_truth ? ` · senza realtà ${m.no_truth}` : "");
+    $("#sess-sum").innerHTML = `defective ${m.n_defect}: missed <b class="${m.FN ? "NOK" : "OK"}">${m.FN}</b> · good ${m.n_good}: rejected <b class="${m.FP ? "NOK" : "OK"}">${m.FP}</b>` +
+      (m.ERR_defect + m.ERR_good ? ` · errors ${m.ERR_defect + m.ERR_good}` : "") + (m.no_truth ? ` · no truth ${m.no_truth}` : "");
   } else $("#sess-sum").textContent = "";
   if (followLast && rows.length && rows[0].id !== selId) select(rows[0].id, false);
   $("#val-rows").innerHTML = rows.map(r => {
     const res = r.results || {}, st = k => res[k] ? `<span class="${esc(res[k].status)}">${esc(res[k].status)}</span> <span class="dim small">${res[k].frames ?? ""}</span>` : "";
-    const truth = r.truth === "defect" ? "difettata" : r.truth === "good" ? "buona" : "";
+    const truth = r.truth === "defect" ? "defective" : r.truth === "good" ? "good" : "";
     return `<tr data-id="${esc(r.id)}" class="${r.id === selId ? "sel" : ""}" style="${r.void ? "opacity:.4;text-decoration:line-through" : ""}">
       <td>${hhmmss(r.t)}</td><td><input type="text" value="${esc(r.bottle || "")}" size="4" data-bottle="${esc(r.id)}" ${s ? "" : "disabled"}></td>
       <td>${st("lip")}</td><td>${st("body")}</td><td>${truth}</td>
       <td>${r.outcome ? `<span class="tag ${r.outcome}">${OUT[r.outcome]}</span>` : ""}</td><td>${r.labels || ""}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="dim">Nessun ciclo ancora.</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="dim">No cycle yet.</td></tr>`;
   $$("#val-rows tr[data-id]").forEach(tr => tr.onclick = e => { if (e.target.tagName !== "INPUT") select(tr.dataset.id, true); });
   $$("#val-rows input[data-bottle]").forEach(inp => {
     inp.onchange = () => api("/api/cycle/set", {id:inp.dataset.bottle, bottle:inp.value}).then(poll);
@@ -373,9 +374,9 @@ function renderVal() {
   if (!r) return;
   const lip = (r.results.lip || {}).status || "?", v = r.verdict;
   b.className = r.outcome === "FN" || r.outcome === "FP" ? "bad" : (r.outcome === "ERR" || v === "ERR" ? "warn" : (r.outcome ? "good" : ""));
-  const head = r.outcome ? OUT[r.outcome].toUpperCase() : `Sistema: ${v}`;
-  b.innerHTML = `${esc(head)} <small>ciclo delle ${hhmmss(r.t)} · sistema ${esc(v)} (lip ${esc(lip)}${r.results.body ? ", body " + esc(r.results.body.status) : ""})` +
-    `${r.truth ? " · realtà: " + (r.truth === "defect" ? "difettata" : "buona") : " · realtà non indicata: premi D o B"}${r.void ? " · ANNULLATO" : ""}</small>`;
+  const head = r.outcome ? OUT[r.outcome].toUpperCase() : `System: ${v}`;
+  b.innerHTML = `${esc(head)} <small>cycle at ${hhmmss(r.t)} · system ${esc(v)} (lip ${esc(lip)}${r.results.body ? ", body " + esc(r.results.body.status) : ""})` +
+    `${r.truth ? " · truth: " + (r.truth === "defect" ? "defective" : "good") : " · truth not set: press D or G"}${r.void ? " · VOID" : ""}</small>`;
 }
 function select(id, manual) {
   if (manual) followLast = rowsOf().length ? rowsOf()[0].id === id : true;
@@ -387,13 +388,13 @@ function select(id, manual) {
 }
 function renderHeader() {
   $("#st-pills").innerHTML = Object.entries(S.stations).map(([k, v]) => `<span class="pill ${v.ready ? "ok" : "bad"}" title="${esc(v.detail)}">${esc(k)} ${esc(v.state)}</span>`).join(" ");
-  const y = S.sync; $("#sync-pill").textContent = y.enabled ? `S3: ${y.uploaded} caricati${y.pending ? ", " + y.pending + " in attesa" : ""}${y.last_error ? " · ERRORE" : ""}` : "S3 dataset: spento";
+  const y = S.sync; $("#sync-pill").textContent = y.enabled ? `S3: ${y.uploaded} uploaded${y.pending ? ", " + y.pending + " pending" : ""}${y.last_error ? " · ERROR" : ""}` : "S3 dataset: off";
   $("#sync-pill").className = "pill " + (y.last_error ? "bad" : ""); $("#sync-pill").title = y.last_error || y.target || "";
   $("#sync-info").textContent = (y.target || "") + (y.last_error ? " — " + y.last_error : "");
   for (const id of ["man-st", "cap-st"]) { const sel = $("#" + id); if (!sel.options.length) { sel.innerHTML = Object.keys(S.stations).map(k => `<option>${esc(k)}</option>`).join(""); sel.dispatchEvent(new Event("change")); } }
 }
 async function poll() {
-  try { S = await api("/api/state"); } catch (e) { $("#st-pills").innerHTML = `<span class="pill bad">console non raggiungibile</span>`; return; }
+  try { S = await api("/api/state"); } catch (e) { $("#st-pills").innerHTML = `<span class="pill bad">console unreachable</span>`; return; }
   renderHeader(); if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.bottle) return; renderVal();
 }
 if (S) { renderHeader(); renderVal(); }
@@ -404,7 +405,7 @@ $("#sess-start").onclick = async () => {
   const r = await api("/api/session/start", {name:$("#sess-name").value.trim(), truth:""});
   if (!r.ok) alert(r.note); selId = null; followLast = true; poll();
 };
-$("#sess-stop").onclick = async () => { if (confirm("Chiudo la sessione? Potrai riaprirla con lo stesso nome.")) { await api("/api/session/stop", {}); selId = null; poll(); } };
+$("#sess-stop").onclick = async () => { if (confirm("Close the session? You can reopen it with the same name.")) { await api("/api/session/stop", {}); selId = null; poll(); } };
 $$("#sess-on button[data-def]").forEach(b => b.onclick = () => api("/api/session/default", {truth:b.dataset.def}).then(poll));
 const setSel = f => { if (S && S.session && selId) api("/api/cycle/set", {id:selId, ...f}).then(poll); };
 
@@ -412,17 +413,17 @@ const setSel = f => { if (S && S.session && selId) api("/api/cycle/set", {id:sel
 $("#man-st").onchange = () => { if (S) $("#man-win").value = S.stations[$("#man-st").value].window_s; };
 let manBusy = false;
 async function manualGo() {
-  if (manBusy) return; manBusy = true; $("#man-go").disabled = true; $("#man-msg").textContent = "inferenza in corso…";
+  if (manBusy) return; manBusy = true; $("#man-go").disabled = true; $("#man-msg").textContent = "running…";
   const st = $("#man-st").value, r = await api("/api/manual", {st, window_s:parseFloat($("#man-win").value) || null});
   manBusy = false; $("#man-go").disabled = false;
-  if (!r.ok) { $("#man-msg").textContent = "Non eseguita: " + (r.note || ""); return; }
-  $("#man-msg").textContent = `fatto in ${Math.round(r.elapsed_ms)} ms · salvate in ${r.dir || "?"}`;
+  if (!r.ok) { $("#man-msg").textContent = "Not run: " + (r.note || ""); return; }
+  $("#man-msg").textContent = `done in ${Math.round(r.elapsed_ms)} ms · saved in ${r.dir || "?"}`;
   await vMan.load(r.id, st);
   const fr = vMan.frames, bad = fr.filter(f => (f.defects || []).length).length;
-  $("#man-sum").innerHTML = `Foto inferenziate: <b>${fr.length}</b> · con difetti: <b class="${bad ? "NOK" : "OK"}">${bad}</b> · risultato <span class="${esc(r.status)}">${esc(r.status)}</span>`;
+  $("#man-sum").innerHTML = `Inferenced photos: <b>${fr.length}</b> · with defects: <b class="${bad ? "NOK" : "OK"}">${bad}</b> · result <span class="${esc(r.status)}">${esc(r.status)}</span>`;
   $("#man-rows").innerHTML = fr.map((f, k) => {
     const d = f.defects || [], by = {}; d.forEach(x => (by[x.class] = by[x.class] || []).push(x.confidence.toFixed(2)));
-    return `<tr data-k="${k}"><td>foto ${k + 1}</td><td class="${d.length ? "NOK" : "dim"}">${d.length}</td><td>${Object.entries(by).map(([c, v]) => `${esc(c)} (${v.join(", ")})`).join("; ") || `<span class="dim">${(f.cands || []).length ? (f.cands.length + " candidati scartati") : "—"}</span>`}</td></tr>`;
+    return `<tr data-k="${k}"><td>photo ${k + 1}</td><td class="${d.length ? "NOK" : "dim"}">${d.length}</td><td>${Object.entries(by).map(([c, v]) => `${esc(c)} (${v.join(", ")})`).join("; ") || `<span class="dim">${(f.cands || []).length ? (f.cands.length + " candidates rejected") : "—"}</span>`}</td></tr>`;
   }).join("");
   $$("#man-rows tr").forEach(tr => tr.onclick = () => { vMan.go(+tr.dataset.k); $$("#man-rows tr").forEach(x => x.classList.toggle("sel", x === tr)); });
 }
@@ -447,7 +448,7 @@ function capInfo(r) {
 }
 async function captureGo() {
   const r = await api("/api/capture", {st:$("#cap-st").value, full:$("#cap-full").checked});
-  $("#cap-msg").textContent = r.ok ? "salvata" : "Non salvata: " + (r.note || ""); capInfo(r);
+  $("#cap-msg").textContent = r.ok ? "saved" : "Not saved: " + (r.note || ""); capInfo(r);
 }
 $("#cap-go").onclick = captureGo;
 api("/api/capture").then(capInfo);
@@ -456,14 +457,14 @@ api("/api/capture").then(capInfo);
 async function loadReport(name) {
   const r = await api("/api/report" + (name ? "?name=" + encodeURIComponent(name) : ""));
   const sel = $("#rep-name"); sel.innerHTML = (r.sessions || []).map(n => `<option ${n === r.name ? "selected" : ""}>${esc(n)}</option>`).join("");
-  if (!r.summary) { $("#rep-stats").innerHTML = ""; $("#rep-text").textContent = "Nessuna sessione."; return; }
+  if (!r.summary) { $("#rep-stats").innerHTML = ""; $("#rep-text").textContent = "No session."; return; }
   const m = r.summary, box = (t, v, sub) => `<div class="panel stat"><span class="dim small">${t}</span><b>${v}</b><span class="small dim">${sub || ""}</span></div>`;
   $("#rep-stats").innerHTML =
-    box("Difettate", m.n_defect, `prese ${m.TP} · mancate ${m.FN}`) +
-    box("Falsi negativi", pct(m.miss_rate), `con il 95% di confidenza sotto ${pct(m.miss_rate_upper)}`) +
-    box("Buone", m.n_good, `passate ${m.TN} · scartate ${m.FP}`) +
-    box("Falsi positivi", pct(m.false_reject_rate), `con il 95% di confidenza sotto ${pct(m.false_reject_upper)}`) +
-    box("Errori / annullati", `${m.ERR_defect + m.ERR_good} / ${m.void}`, `senza realtà: ${m.no_truth}`);
+    box("Defective", m.n_defect, `caught ${m.TP} · missed ${m.FN}`) +
+    box("False negatives", pct(m.miss_rate), `with 95% confidence below ${pct(m.miss_rate_upper)}`) +
+    box("Good", m.n_good, `passed ${m.TN} · rejected ${m.FP}`) +
+    box("False positives", pct(m.false_reject_rate), `with 95% confidence below ${pct(m.false_reject_upper)}`) +
+    box("Errors / void", `${m.ERR_defect + m.ERR_good} / ${m.void}`, `no truth: ${m.no_truth}`);
   $("#rep-text").textContent = r.text;
 }
 $("#rep-go").onclick = () => loadReport($("#rep-name").value);
@@ -483,7 +484,7 @@ document.addEventListener("keydown", e => {
   }
   if (tab !== "val") return;
   if (k === "d") setSel({truth:"defect"});
-  else if (k === "b") setSel({truth:"good"});
+  else if (k === "g") setSel({truth:"good"});
   else if (k === "x") { const r = rowsOf().find(x => x.id === selId); if (r) setSel({void:!r.void}); }
   else if (k === "arrowdown" || k === "arrowup") {
     const rows = rowsOf(), i = rows.findIndex(r => r.id === selId), j = Math.max(0, Math.min(rows.length - 1, i + (k === "arrowdown" ? 1 : -1)));
