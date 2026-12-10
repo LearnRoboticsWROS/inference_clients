@@ -536,6 +536,8 @@ class Console:
         with self.lock:
             if name is None and self.session is not None:
                 name = self.session["name"]
+        if name is None and self.session_names():             # no session open: the one used last
+            name = max(self.session_names(), key=lambda n: os.path.getmtime(self._session_path(n)))
         if not name or not NAME_RE.match(name) or not os.path.exists(self._session_path(name)):
             return {"sessions": self.session_names()}
         meta, cycles = report.load_session(self._session_path(name))
