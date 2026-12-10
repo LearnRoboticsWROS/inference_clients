@@ -82,7 +82,7 @@
       </span>
       <span id="sess-sum" class="dim" style="margin-left:auto"></span>
     </div>
-    <div class="row" id="shot-bar" style="align-items:center;margin-top:10px;display:none">
+    <div class="row" id="shot-bar" style="align-items:center;margin-top:10px">
       <b>Manual validation</b>
       <button class="b pri" id="shot-go">Inspect one frame <span class="kbd">space</span></button>
       Bottle no. <input type="text" id="shot-bottle" size="5">
@@ -362,10 +362,15 @@ const vVal = new Viewer($("#val-viewer")), vMan = new Viewer($("#man-viewer"));
 
 // ------------------------------------------------------------------ state polling
 const OUT = {TP:"caught", TN:"correct", FN:"FALSE NEGATIVE", FP:"FALSE POSITIVE", ERR:"error"};
+const SHOT_HELP = "Bottle placed by hand: one frame through the same models as a PLC cycle. Then accept the result or correct it with a label.";
+let shotBusy = false, shotHint = false;
 function rowsOf() { return S ? (S.session ? S.session.rows : S.recent.filter(c => c.mode === "plc")) : []; }
 function renderVal() {
   const s = S.session, rows = rowsOf();
-  $("#sess-off").style.display = s ? "none" : ""; $("#sess-on").style.display = s ? "" : "none"; $("#shot-bar").style.display = s ? "" : "none";
+  $("#sess-off").style.display = s ? "none" : ""; $("#sess-on").style.display = s ? "" : "none";
+  $("#shot-go").disabled = !s || shotBusy; $("#shot-next").disabled = $("#shot-acc").disabled = $("#shot-bottle").disabled = !s;
+  if (!s) { $("#shot-msg").textContent = "Start a session first: type a name above and press Start."; shotHint = true; }
+  else if (shotHint) { $("#shot-msg").textContent = SHOT_HELP; shotHint = false; }
   if (s) {
     if (document.activeElement !== $("#shot-bottle")) $("#shot-bottle").value = s.bottle || "";
     $("#sess-label").textContent = s.name + " (" + s.judged.join("+") + ")";
@@ -437,7 +442,6 @@ async function delCycle() {
 const setSel = f => { if (S && S.session && selId) api("/api/cycle/set", {id:selId, ...f}).then(poll); };
 
 // ------------------------------------------------------------------ manual validation: one frame at a time
-let shotBusy = false;
 async function shotGo() {
   if (shotBusy || !S || !S.session) return; shotBusy = true; $("#shot-go").disabled = true; $("#shot-msg").textContent = "inspecting…";
   let r; try { r = await api("/api/shot", {}); } catch (e) { r = {ok:false, note:String(e)}; }
