@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BIG400 v2 stack (big400.vision + big400.orchestrator) without systemd.
+# BIG400 v2 stack (big400.vision + big400.orchestrator + big400.console) without systemd.
 #   scripts/v2.sh start | stop | restart | status | logs
 # For unattended production use the systemd units in deploy/ instead (auto restart, start at boot).
 set -u
@@ -22,14 +22,14 @@ start() {
     echo "the v1 stack is running (tmux session big400?). Stop it first: tmux kill-session -t big400"; exit 1
   fi
   env_setup
-  for svc in vision orchestrator; do
+  for svc in vision orchestrator console; do
     if alive $svc; then echo "$svc already running (pid $(cat $RUN/$svc.pid))"; continue; fi
     setsid nohup "$PY" -u -m big400.$svc "$@" >> "$LOGS/$svc.out" 2>&1 < /dev/null &
     echo $! > "$RUN/$svc.pid"; echo "$svc started (pid $!)"
   done
 }
 stop() {
-  for svc in orchestrator vision; do
+  for svc in console orchestrator vision; do
     if alive $svc; then
       pid=$(cat "$RUN/$svc.pid"); kill "$pid" 2>/dev/null
       for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
@@ -39,7 +39,7 @@ stop() {
   done
 }
 status() {
-  for svc in vision orchestrator; do
+  for svc in vision orchestrator console; do
     alive $svc && echo "$svc: running (pid $(cat $RUN/$svc.pid))" || echo "$svc: stopped"
   done
   echo "--- last vision log lines"; tail -n 6 "$LOGS/vision.log" 2>/dev/null

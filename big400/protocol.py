@@ -71,6 +71,7 @@ READY_BIT = {"lip": ST_LIP_READY, "body": ST_BODY_READY, "body_cl": ST_BODY_CL_R
 
 # station status strings used on the internal link (vision -> orchestrator)
 S_OK, S_NOK, S_ERR_CAMERA, S_ERR_INFER, S_ERR_NOT_READY = "OK", "NOK", "ERR_CAMERA", "ERR_INFER", "ERR_NOT_READY"
+S_BUSY = "BUSY"       # answer to a manual trigger from the console while a cycle is running
 
 STATUS_TO_RESULT = {S_OK: RES_OK, S_NOK: RES_NOK}
 STATUS_TO_CODE = {S_OK: SC_OK, S_NOK: SC_NOK, S_ERR_CAMERA: SC_CAMERA,

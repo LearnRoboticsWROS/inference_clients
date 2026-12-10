@@ -138,6 +138,8 @@ class Orchestrator:
     def _on_vision_msg(self, msg):
         t = msg.get("type")
         if t == "result":
+            if msg.get("mode", "plc") != "plc":       # manual inference started from the console: not ours
+                return
             with self._lock:
                 p = self._pending
                 if p is None or msg.get("cycle") != p["cycle"] or msg.get("station") not in p["expected"]:

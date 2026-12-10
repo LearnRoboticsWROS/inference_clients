@@ -16,6 +16,7 @@ Run:  python -m big400.vision [--config config/big400.yaml] [--stations lip,body
 """
 import argparse
 import logging
+import os
 import signal
 import threading
 import time
@@ -23,6 +24,7 @@ import time
 from . import config as cfgmod
 from . import protocol as P
 from .ipc import IpcServer
+from .recorder import Recorder
 from .stations import make_station
 from .uploader import Uploader
 
@@ -34,28 +36,44 @@ class VisionService:
         self.cfg = cfg
         self.uploader = Uploader(cfg)
         self.ipc = IpcServer(cfg["ipc"]["socket"], self._on_message)
+        self.recorder = Recorder(cfg, self.ipc.broadcast)
         names = [n for n, s in cfg["stations"].items() if s["enabled"] and (not only or n in only)]
-        self.stations = {n: make_station(n, cfg, self.uploader, self.ipc.broadcast) for n in names}
+        self.stations = {n: make_station(n, cfg, self.uploader, self.ipc.broadcast, self.recorder) for n in names}
         self._stop = threading.Event()
 
     def _on_message(self, msg):
-        if msg.get("type") != "trigger":
+        kind = msg.get("type")
+        if kind == "snapshot":                      # console: one frame of a camera to a file
+            st = self.stations.get(msg.get("station"))
+            path = os.path.realpath(str(msg.get("path", "")))
+            allowed = [os.path.realpath(self.recorder.root), os.path.realpath(self.cfg["preview"]["dir"])]
+            if st is not None and any(path.startswith(a + os.sep) for a in allowed):
+                st.request_snapshot(dict(msg, path=path))
+            else:
+                self.ipc.broadcast({"type": "snapshot", "req": msg.get("req"), "station": msg.get("station"),
+                                    "ok": False, "note": "unknown station or path not allowed"})
+            return
+        if kind != "trigger":
             return
         cycle = msg.get("cycle")
+        mode = "manual" if msg.get("mode") == "manual" else "plc"
+        rec = self.recorder.new_cycle(cycle, mode)      # one identifier for all the stations of this cycle
         for name in msg.get("stations", []):
             st = self.stations.get(name)
             if st is None:
                 self.ipc.broadcast({"type": "result", "cycle": cycle, "station": name, "status": P.S_ERR_NOT_READY,
-                                    "frames": 0, "elapsed_ms": 0.0, "note": "station not configured"})
+                                    "frames": 0, "elapsed_ms": 0.0, "note": "station not configured",
+                                    "mode": mode, "rec": rec})
             else:
-                st.trigger(cycle)
+                st.trigger(cycle, mode, rec, self.recorder.wants(name, mode), msg.get("window_s"))
 
     def status(self):
         return {"type": "status", "stations": {n: s.snapshot() for n, s in self.stations.items()},
-                "upload": self.uploader.stats}
+                "upload": self.uploader.stats, "record": self.recorder.stats}
 
     def run(self):
         self.uploader.start()
+        self.recorder.start()
         self.ipc.start()
         for st in self.stations.values():
             st.start()

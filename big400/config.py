@@ -40,6 +40,10 @@ DEFAULTS = {
         "read_timeout_s": 15.0,
     },
     "preview": {"enabled": True, "dir": "/dev/shm/big400"},
+    "data_dir": "~/big400_data",           # recorded cycles, captured photos, sessions, labelled dataset
+    "record": {"enabled": False, "stations": ["lip"], "keep_cycles": 200, "min_free_gb": 15, "max_frames": 120},
+    "console": {"bind_ip": "0.0.0.0", "port": 8080, "judged": ["lip"]},
+    "dataset": {"upload": True, "prefix": "dataset", "upload_delay_s": 120},
     "models": {},
     "stations": {},
 }

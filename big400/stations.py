@@ -20,7 +20,9 @@ Decision rules are those of the v1 clients:
     lip_cascade  crop ROI -> detection -> top-K candidates -> 224x224 patch -> classifier;
                  defect = at least one patch classified NOK with conf >= cla_nok_th.
 """
+import collections
 import logging
+import os
 import threading
 import time
 
@@ -83,13 +85,15 @@ class _Incomplete(Exception):
 class Station(threading.Thread):
     SAFETY = 1.3          # a new frame starts only if 1.3 x its expected duration fits before the deadline
 
-    def __init__(self, name, cfg, uploader, on_result):
+    def __init__(self, name, cfg, uploader, on_result, recorder=None):
         super().__init__(name=f"st-{name}", daemon=True)
         self.sname = name
         self.cfg = cfg
         self.scfg = cfg["stations"][name]
         self.uploader = uploader
         self.on_result = on_result
+        self.recorder = recorder
+        self._snap_req = collections.deque()
         self.window_s = float(self.scfg["window_s"])
         self.min_frames = int(self.scfg["min_frames"])
         self.early_exit = bool(self.scfg["early_exit_on_nok"])
@@ -112,13 +116,25 @@ class Station(threading.Thread):
     def ready(self):
         return self.state in ("READY", "RUNNING")
 
-    def trigger(self, cycle):
-        """Called from the IPC thread when the orchestrator starts a cycle."""
+    def trigger(self, cycle, mode="plc", rec=None, record=False, window_s=None):
+        """Called from the IPC thread. mode "plc": a cycle started by the orchestrator;
+        "manual": a window started from the console (no early exit, no S3, never interrupts the PLC)."""
+        tag = {"mode": mode, "rec": rec}
         if not self.ready:
-            self._report(cycle, P.S_ERR_NOT_READY, 0, 0.0, f"{self.state}: {self.detail}")
+            self._report(cycle, P.S_ERR_NOT_READY, 0, 0.0, f"{self.state}: {self.detail}", tag)
             return
-        self._trig = (cycle, time.monotonic(), time.time())
+        if mode != "plc" and (self.state == "RUNNING" or self._trig is not None):
+            self.on_result({"type": "result", "cycle": cycle, "station": self.sname, "status": P.S_BUSY,
+                            "frames": 0, "elapsed_ms": 0.0, "note": "a cycle is running", **tag})
+            return
+        self._trig = {"cycle": cycle, "t0": time.monotonic(), "wall0": time.time(), "mode": mode,
+                      "rec": rec, "record": bool(record and self.recorder), "window_s": window_s}
         self._trig_evt.set()
+
+    def request_snapshot(self, req):
+        """Console: one frame to a file, served by the station thread between cycles."""
+        if len(self._snap_req) < 4:
+            self._snap_req.append(req)
 
     def stop(self):
         self._stop_evt.set()
@@ -186,14 +202,51 @@ class Station(threading.Thread):
                         pass
                     self._stop_evt.wait(3.0)
                     continue
-            if not self._trig_evt.wait(1.0):
-                self._idle_check()
+            if not self._wait_trigger():
                 continue
             self._trig_evt.clear()
             trig, self._trig = self._trig, None
             if trig is not None and not self._stop_evt.is_set():
-                self._run_window(*trig)
+                self._run_window(trig)
         self.cam.close()
+
+    def _wait_trigger(self):
+        """Up to 1 s waiting for a trigger; snapshot requests are served meanwhile, then the idle camera check."""
+        t_end = time.monotonic() + 1.0
+        while not self._trig_evt.wait(0.05):
+            if self._snap_req:
+                self._serve_snapshot(self._snap_req.popleft())
+            elif time.monotonic() >= t_end:
+                self._idle_check()
+                return False
+        return True
+
+    def _work(self, img):
+        """The image the models see: ROI crop, at most infer_max_w wide."""
+        return resize_keep_aspect(crop_roi_normalized(img, self.roi) if self.roi else img, self.max_w)
+
+    def _serve_snapshot(self, req):
+        out = {"type": "snapshot", "req": req.get("req"), "station": self.sname, "ok": False}
+        try:
+            fr = self.cam.grab(500)
+            if fr is None:
+                out["note"] = "no frame from the camera"
+            else:
+                work, path = self._work(fr[0]), req["path"]
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = os.path.join(os.path.dirname(path), "." + os.path.basename(path))
+                if req.get("save"):
+                    cv2.imwrite(tmp, work, [int(cv2.IMWRITE_PNG_COMPRESSION), 1])
+                    if req.get("full"):
+                        cv2.imwrite(path[:-4] + "_full.png", fr[0], [int(cv2.IMWRITE_PNG_COMPRESSION), 1])
+                else:
+                    cv2.imwrite(tmp, resize_keep_aspect(work, int(req.get("max_w", 900))), [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                os.replace(tmp, path)
+                out.update(ok=True, path=path, width=int(work.shape[1]), height=int(work.shape[0]))
+                self._bad_grabs = 0
+        except Exception as e:
+            out["note"] = f"{type(e).__name__}: {str(e)[:120]}"
+        self.on_result(out)
 
     def _idle_check(self):
         """Once per second while idle: is the camera still delivering frames?"""
@@ -205,9 +258,15 @@ class Station(threading.Thread):
         else:
             self._bad_grabs = 0
 
-    def _run_window(self, cycle, t0, wall0):
+    def _run_window(self, trig):
+        cycle, t0, wall0, mode = trig["cycle"], trig["t0"], trig["wall0"], trig["mode"]
+        manual = mode != "plc"
+        window_s = min(10.0, max(0.2, float(trig["window_s"]))) if (manual and trig.get("window_s")) else self.window_s
+        early_exit = self.early_exit and not manual
+        keep = [] if trig["record"] else None
+        keep_max = self.recorder.max_frames if keep is not None else 0
         self.state = "RUNNING"
-        deadline = t0 + self.window_s
+        deadline = t0 + window_s
         grabbed = frames = errors = 0
         found = None
         last = None
@@ -216,7 +275,11 @@ class Station(threading.Thread):
         while True:
             now = time.monotonic()
             if self._trig_evt.is_set():           # a newer trigger arrived: this cycle is obsolete
-                log.warning("[%s] cycle %d superseded by a new trigger", self.sname, cycle)
+                log.warning("[%s] cycle %s superseded by a new trigger", self.sname, cycle)
+                if manual:
+                    self.on_result({"type": "result", "cycle": cycle, "station": self.sname, "status": P.S_BUSY,
+                                    "frames": 0, "elapsed_ms": 0.0, "note": "interrupted by a PLC cycle",
+                                    "mode": mode, "rec": trig["rec"]})
                 self.state = "READY"
                 return
             if now + self._est * self.SAFETY > deadline:
@@ -242,9 +305,12 @@ class Station(threading.Thread):
             self._est = 0.7 * self._est + 0.3 * dt if dt < self._est else dt
             frames += 1
             last = res
+            if keep is not None and len(keep) < keep_max:
+                keep.append((res["work"], dict(self._frame_summary(res), t_ms=round((t_f - t0) * 1000.0, 1),
+                                               infer_ms=round(dt * 1000.0, 1))))
             if res["defect"]:
-                found = res
-                if self.early_exit:
+                found = found or res
+                if early_exit:
                     break
         elapsed = time.monotonic() - t0
 
@@ -259,18 +325,25 @@ class Station(threading.Thread):
         note = err_note if status not in (P.S_OK, P.S_NOK) else ""
         avg = sum(frame_ms) / len(frame_ms) if frame_ms else 0.0
         self._report(cycle, status, frames, elapsed, note,
-                     {"grabbed": grabbed, "infer_errors": errors, "frame_ms": round(avg, 1)})
-        log.info("[%s] cycle %d -> %s in %.0f ms: %d frames inspected (%.0f ms/frame), %d inference errors%s",
+                     {"grabbed": grabbed, "infer_errors": errors, "frame_ms": round(avg, 1), "mode": mode, "rec": trig["rec"]})
+        log.info("[%s] cycle %s -> %s in %.0f ms: %d frames inspected (%.0f ms/frame), %d inference errors%s",
                  self.sname, cycle, status, elapsed * 1000, frames, avg, errors, f" [{note}]" if note else "")
 
         # after the answer: images for S3 / preview (handed to the uploader thread)
         shown = found or last
         if shown is not None:
             hud = self._hud(status, elapsed, frames, avg)
-            if (found is not None and self.scfg["save_on_defect"]) or self.scfg["force_upload"]:
+            if not manual and ((found is not None and self.scfg["save_on_defect"]) or self.scfg["force_upload"]):
                 self.uploader.submit_defect(self._upload_job(shown, hud))
             self.uploader.submit_preview(self.sname, shown["work"], shown["preds"], shown["th"],
                                          self.scfg.get("ok_classes", ()), hud)
+        if keep:
+            self.recorder.submit({
+                "rec": trig["rec"], "station": self.sname, "frames": keep, "annotate": manual,
+                "th": shown["th"] if shown else 0.0, "ok_classes": list(self.scfg.get("ok_classes", ())),
+                "meta": {"cycle": cycle, "mode": mode, "station": self.sname, "t": round(wall0, 3), "status": status,
+                         "frames_inspected": frames, "elapsed_ms": round(elapsed * 1000.0, 1), "window_s": window_s,
+                         "camera": self.cam.info, "params": self._params()}})
         if grabbed == 0:
             self._set_state("ERROR", "no frames during the window")
             self.cam.close()
@@ -292,6 +365,19 @@ class Station(threading.Thread):
     def _upload_job(self, res, hud):
         raise NotImplementedError
 
+    def _frame_summary(self, res):
+        """What is stored for each recorded frame (JSON): predictions and the defects found."""
+        raise NotImplementedError
+
+    def _params(self):
+        """Models and thresholds in use, stored with each recorded cycle."""
+        return {}
+
+
+def _slim(p):
+    return {"x": round(p["x"], 1), "y": round(p["y"], 1), "width": round(p["width"], 1), "height": round(p["height"], 1),
+            "confidence": round(p["confidence"], 4), "class": str(p["class"])}
+
 
 class DetectStation(Station):
     """Body / body_cl: one detector, defect = class outside the white list above threshold."""
@@ -301,11 +387,22 @@ class DetectStation(Station):
         self.th = float(self.scfg["threshold"])
         self.ok_classes = {c.strip().lower() for c in self.scfg.get("ok_classes", [])}
 
+    def _is_defect(self, p):
+        return p["confidence"] >= self.th and str(p["class"]).strip().lower() not in self.ok_classes
+
     def inspect(self, img, deadline):
-        work = resize_keep_aspect(crop_roi_normalized(img, self.roi) if self.roi else img, self.max_w)
+        work = self._work(img)
         preds = self.detector.detect(work, timeout_s=deadline - time.monotonic() + 0.2)
-        defect = any(p["confidence"] >= self.th and str(p["class"]).strip().lower() not in self.ok_classes for p in preds)
-        return {"defect": defect, "work": work, "preds": preds, "th": self.th}
+        return {"defect": any(self._is_defect(p) for p in preds), "work": work, "preds": preds, "th": self.th}
+
+    def _frame_summary(self, res):
+        return {"defect": res["defect"], "preds": [_slim(p) for p in res["preds"]],
+                "defects": [{"class": str(p["class"]), "confidence": round(p["confidence"], 4)}
+                            for p in res["preds"] if self._is_defect(p)]}
+
+    def _params(self):
+        return {"type": "detect", "detector": self.cfg["models"][self.scfg["detector"]].get("model_id", self.scfg["detector"]),
+                "threshold": self.th, "ok_classes": sorted(self.ok_classes)}
 
     def _hud_models(self):
         return [f"model={self.scfg['detector']}  TH={self.th:.2f}"]
@@ -341,10 +438,10 @@ class LipCascadeStation(Station):
         self._est_cla = time.monotonic() - t
 
     def inspect(self, img, deadline):
-        work = resize_keep_aspect(crop_roi_normalized(img, self.roi) if self.roi else img, self.max_w)
+        work = self._work(img)
         preds = self.detector.detect(work, timeout_s=deadline - time.monotonic() + 0.2)
         cands = [p for p in preds if p["confidence"] >= self.det_th][:self.top_k]
-        nok = []
+        nok, seen = [], []
         for i, det in enumerate(cands):
             if time.monotonic() + self._est_cla * self.SAFETY > deadline:
                 raise _Incomplete()
@@ -356,9 +453,25 @@ class LipCascadeStation(Station):
             label, conf = self.classifier.classify(patch, timeout_s=deadline - t + 0.2)
             dt = time.monotonic() - t
             self._est_cla = 0.7 * self._est_cla + 0.3 * dt if dt < self._est_cla else dt
-            if label == "NOK" and conf >= self.cla_nok_th:
+            is_nok = label == "NOK" and conf >= self.cla_nok_th
+            seen.append({"rank": i, "bbox": list(bbox), "det": _slim(det), "label": label, "conf": round(conf, 4), "nok": is_nok})
+            if is_nok:
                 nok.append({"det": det, "bbox": bbox, "patch": patch, "label": label, "conf": conf, "rank": i})
-        return {"defect": bool(nok), "work": work, "preds": preds, "th": self.det_th, "nok": nok, "n_cand": len(cands)}
+        return {"defect": bool(nok), "work": work, "preds": preds, "th": self.det_th, "nok": nok, "n_cand": len(cands),
+                "cands": seen}
+
+    def _frame_summary(self, res):
+        return {"defect": res["defect"], "preds": [_slim(p) for p in res["preds"]], "cands": res["cands"],
+                "defects": [{"class": c["det"]["class"], "confidence": c["det"]["confidence"], "cla_conf": c["conf"]}
+                            for c in res["cands"] if c["nok"]]}
+
+    def _params(self):
+        m = self.cfg["models"]
+        return {"type": "lip_cascade", "detector": m[self.scfg["detector"]].get("model_id", self.scfg["detector"]),
+                "classifier": m[self.scfg["classifier"]].get("model_id", self.scfg["classifier"]),
+                "engine_confidence": m[self.scfg["detector"]].get("confidence"), "det_th": self.det_th,
+                "cla_nok_th": self.cla_nok_th, "top_k": self.top_k, "patch_margin": self.margin,
+                "patch_size": self.patch_size, "roi": self.roi, "infer_max_w": self.max_w}
 
     def _hud_models(self):
         return [f"det={self.scfg['detector']}  cla={self.scfg['classifier']}",
@@ -381,6 +494,6 @@ class LipCascadeStation(Station):
                          "num_nok": str(len(patches))}}
 
 
-def make_station(name, cfg, uploader, on_result):
+def make_station(name, cfg, uploader, on_result, recorder=None):
     kind = cfg["stations"][name]["type"]
-    return (LipCascadeStation if kind == "lip_cascade" else DetectStation)(name, cfg, uploader, on_result)
+    return (LipCascadeStation if kind == "lip_cascade" else DetectStation)(name, cfg, uploader, on_result, recorder)

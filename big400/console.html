@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIG400 console</title>
+<style>
+  :root { --bg:#14171c; --panel:#1e232b; --line:#333b47; --text:#e6e9ee; --dim:#98a2b3; --ok:#2fb573; --nok:#e5484d; --warn:#e2a336; --acc:#4c8dff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 10px 0 0; }
+  nav button { background:none; border:0; color:var(--dim); font:inherit; padding:8px 12px; cursor:pointer; border-bottom:2px solid transparent; }
+  nav button.on { color:var(--text); border-color:var(--acc); }
+  .pill { padding:2px 9px; border-radius:10px; font-size:12px; background:#2a313c; color:var(--dim); }
+  .pill.ok { background:#173a2a; color:#7be0ae; } .pill.bad { background:#47202a; color:#ff9aa0; }
+  main { padding:14px; }
+  section { display:none; } section.on { display:block; }
+  .row { display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  button.b, select, input[type=text], input[type=number] { font:inherit; color:var(--text); background:#2a313c; border:1px solid var(--line); border-radius:6px; padding:7px 12px; }
+  button.b { cursor:pointer; } button.b:hover { border-color:var(--acc); } button.b:disabled { opacity:.45; cursor:default; }
+  button.b.pri { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button.b.on { outline:2px solid var(--acc); }
+  button.b.good.on { background:#173a2a; outline-color:var(--ok); } button.b.def.on { background:#47202a; outline-color:var(--nok); }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--dim); font-weight:500; }
+  tr.sel { background:#27303d; } tbody tr { cursor:pointer; }
+  .OK { color:var(--ok); font-weight:600; } .NOK { color:var(--nok); font-weight:600; } .ERR { color:var(--warn); font-weight:600; }
+  .tag { padding:1px 7px; border-radius:4px; font-size:12px; font-weight:600; }
+  .tag.TP, .tag.TN { background:#173a2a; color:#7be0ae; } .tag.FN, .tag.FP { background:#e5484d; color:#fff; } .tag.ERR { background:#5a431a; color:#ffd58a; }
+  .dim { color:var(--dim); } .small { font-size:12px; }
+  #banner { font-size:26px; font-weight:700; padding:14px 18px; border-radius:8px; margin-bottom:12px; background:var(--panel); border:1px solid var(--line); }
+  #banner.good { background:#143524; border-color:var(--ok); } #banner.bad { background:#541c22; border-color:var(--nok); } #banner.warn { background:#4a3712; border-color:var(--warn); }
+  #banner small { display:block; font-size:14px; font-weight:400; color:var(--dim); margin-top:2px; }
+  #live { max-width:100%; max-height:74vh; border:1px solid var(--line); border-radius:6px; background:#000; min-width:300px; min-height:200px; }
+  .viewer { flex:1 1 640px; min-width:360px; }
+  .cv-wrap { position:relative; background:#000; border:1px solid var(--line); border-radius:6px; overflow:hidden; height:68vh; }
+  .cv-wrap canvas { width:100%; height:100%; display:block; cursor:crosshair; }
+  .strip { display:flex; gap:2px; margin:8px 0; flex-wrap:wrap; }
+  .strip i { width:15px; height:22px; border-radius:2px; background:#3a424f; cursor:pointer; display:block; }
+  .strip i.c { background:var(--warn); } .strip i.d { background:var(--nok); } .strip i.l { box-shadow:inset 0 -6px 0 var(--acc); } .strip i.cur { outline:2px solid #fff; }
+  .kbd { border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:12px; background:#2a313c; }
+  .stat b { font-size:22px; display:block; } .stat { min-width:120px; }
+  pre { background:#11141a; padding:12px; border-radius:6px; overflow:auto; font-size:13px; }
+  .scroll { max-height:68vh; overflow:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>BIG400</h1>
+  <nav>
+    <button data-tab="val" class="on">Validazione</button>
+    <button data-tab="man">Inferenza manuale</button>
+    <button data-tab="cap">Cattura foto</button>
+    <button data-tab="rep">Report</button>
+  </nav>
+  <span id="st-pills"></span>
+  <span id="sync-pill" class="pill"></span>
+</header>
+<main>
+
+<!-- ============================================================ validation -->
+<section id="tab-val" class="on">
+  <div class="panel" style="margin-bottom:12px">
+    <div class="row" style="align-items:center">
+      <span id="sess-off">
+        Sessione: <input type="text" id="sess-name" placeholder="es. sviluppo_1" size="16">
+        <button class="b pri" id="sess-start">Avvia</button>
+        <span class="dim small">Con una sessione aperta ogni ciclo del PLC viene registrato e contato.</span>
+      </span>
+      <span id="sess-on" style="display:none">
+        Sessione <b id="sess-label"></b>
+        &nbsp; Bottiglie che sto passando:
+        <button class="b def" data-def="defect">Difettate <span class="kbd">D</span></button>
+        <button class="b good" data-def="good">Buone <span class="kbd">B</span></button>
+        <button class="b" data-def="">Decido ogni volta</button>
+        &nbsp; <button class="b" id="sess-stop">Chiudi sessione</button>
+      </span>
+      <span id="sess-sum" class="dim" style="margin-left:auto"></span>
+    </div>
+  </div>
+  <div id="banner">In attesa di un ciclo<small>Il risultato dell'ultimo ciclo del PLC compare qui.</small></div>
+  <div class="row">
+    <div class="panel" style="flex:0 1 560px">
+      <div class="small dim" style="margin-bottom:6px">Ultimo ciclo selezionato:
+        <span class="kbd">D</span> è difettata &nbsp; <span class="kbd">B</span> è buona &nbsp; <span class="kbd">X</span> annulla ciclo &nbsp; <span class="kbd">↑</span><span class="kbd">↓</span> scorri</div>
+      <div class="scroll"><table>
+        <thead><tr><th>ora</th><th>n.</th><th>lip</th><th>body</th><th>realtà</th><th>esito</th><th>etich.</th></tr></thead>
+        <tbody id="val-rows"></tbody>
+      </table></div>
+    </div>
+    <div class="viewer panel" id="val-viewer"></div>
+  </div>
+</section>
+
+<!-- ============================================================ manual inference -->
+<section id="tab-man">
+  <div class="panel" style="margin-bottom:12px">
+    <div class="row" style="align-items:center">
+      Telecamera <select id="man-st"></select>
+      Durata (s) <input type="number" id="man-win" step="0.5" min="0.5" max="10" style="width:80px">
+      <button class="b pri" id="man-go">Avvia inferenza <span class="kbd">spazio</span></button>
+      <span id="man-msg" class="dim"></span>
+    </div>
+  </div>
+  <div class="row">
+    <div class="panel" style="flex:0 1 480px">
+      <div id="man-sum" style="margin-bottom:8px" class="dim">Nessuna inferenza ancora.</div>
+      <div class="scroll"><table>
+        <thead><tr><th>foto</th><th>difetti</th><th>classi</th></tr></thead>
+        <tbody id="man-rows"></tbody>
+      </table></div>
+    </div>
+    <div class="viewer panel" id="man-viewer"></div>
+  </div>
+</section>
+
+<!-- ============================================================ capture -->
+<section id="tab-cap">
+  <div class="panel" style="margin-bottom:12px">
+    <div class="row" style="align-items:center">
+      Telecamera <select id="cap-st"></select>
+      <button class="b pri" id="cap-go">Scatta <span class="kbd">spazio</span></button>
+      <label><input type="checkbox" id="cap-full"> salva anche il frame intero (10 MP)</label>
+      <span id="cap-msg" class="dim"></span>
+    </div>
+  </div>
+  <div class="row">
+    <img id="live" alt="live">
+    <div class="panel" style="min-width:320px">
+      <div>Foto salvate oggi: <b id="cap-count">0</b></div>
+      <div class="small dim" id="cap-dir"></div>
+      <div class="small" id="cap-last" style="margin-top:8px"></div>
+      <div class="small dim" style="margin-top:10px">Le foto restano solo sulla Jetson (niente AWS).<br>È l'immagine che vede il modello (zona ritagliata).</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ report -->
+<section id="tab-rep">
+  <div class="panel" style="margin-bottom:12px">
+    <div class="row" style="align-items:center">
+      Sessione <select id="rep-name"></select> <button class="b" id="rep-go">Aggiorna</button>
+      <button class="b" id="sync-go">Carica ora il dataset su S3</button>
+      <span class="dim small" id="sync-info"></span>
+    </div>
+  </div>
+  <div class="row" id="rep-stats"></div>
+  <pre id="rep-text" style="margin-top:12px"></pre>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const api = async (path, body) => {
+  const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  return r.json();
+};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const hhmmss = t => t ? new Date(t * 1000).toTimeString().slice(0, 8) : "";
+const pct = v => v == null ? "n/d" : (100 * v).toFixed(2) + "%";
+let S = /*STATE0*/null, tab = "val", selId = null, followLast = true;
+
+// ------------------------------------------------------------------ tabs
+$$("nav button").forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  $$("nav button").forEach(x => x.classList.toggle("on", x === b));
+  $$("section").forEach(x => x.classList.toggle("on", x.id === "tab-" + tab));
+  if (tab === "rep") loadReport();
+  if (tab === "cap") liveLoop();
+});
+
+// ------------------------------------------------------------------ frame viewer + label editor
+class Viewer {
+  constructor(root) {
+    this.root = root;
+    root.innerHTML = `
+      <div class="row" style="align-items:center;margin-bottom:6px">
+        <b class="v-title">Nessun ciclo selezionato</b>
+        <select class="v-st" style="display:none"></select>
+        <span class="v-info dim small"></span>
+      </div>
+      <div class="cv-wrap"><canvas></canvas></div>
+      <div class="strip"></div>
+      <div class="row" style="align-items:center">
+        <button class="b v-prev">◀</button><button class="b v-next">▶</button>
+        <label><input type="checkbox" class="v-model" checked> box del modello</label>
+        <span style="margin-left:auto"></span>
+        Classe <select class="v-cls"></select>
+        <button class="b v-undo">Togli ultimo box</button>
+        <button class="b pri v-save">Salva etichette <span class="kbd">S</span></button>
+        <button class="b v-null">Salva senza difetti <span class="kbd">N</span></button>
+        <button class="b v-del">Elimina etichetta</button>
+      </div>
+      <div class="small dim" style="margin-top:6px">Disegna un box trascinando col tasto sinistro. Rotella = zoom, tasto destro o centrale = sposta, doppio clic = vista intera.
+        <span class="kbd">←</span><span class="kbd">→</span> cambia foto. Barra: giallo = candidato scartato dal classificatore, rosso = difetto, base blu = etichettata da te.</div>
+      <div class="v-msg small" style="margin-top:4px"></div>`;
+    this.cv = root.querySelector("canvas"); this.ctx = this.cv.getContext("2d");
+    this.detail = null; this.st = null; this.i = 0; this.img = null; this.boxes = []; this.dirty = false;
+    this.z = 1; this.ox = 0; this.oy = 0; this.drag = null;
+    const q = s => root.querySelector(s);
+    q(".v-prev").onclick = () => this.go(this.i - 1);
+    q(".v-next").onclick = () => this.go(this.i + 1);
+    q(".v-model").onchange = () => this.draw();
+    q(".v-st").onchange = e => { this.st = e.target.value; this.i = this.firstInteresting(); this.refresh(); };
+    q(".v-undo").onclick = () => { this.boxes.pop(); this.dirty = true; this.draw(); };
+    q(".v-save").onclick = () => this.save(false);
+    q(".v-null").onclick = () => this.save(true);
+    q(".v-del").onclick = () => this.unlabel();
+    this.cv.addEventListener("wheel", e => { e.preventDefault(); this.zoom(e, e.deltaY < 0 ? 1.25 : 0.8); }, {passive:false});
+    this.cv.addEventListener("contextmenu", e => e.preventDefault());
+    this.cv.addEventListener("dblclick", () => { this.fit(); this.draw(); });
+    this.cv.addEventListener("mousedown", e => this.down(e));
+    window.addEventListener("mousemove", e => this.move(e));
+    window.addEventListener("mouseup", e => this.up(e));
+    new ResizeObserver(() => { this.fit(); this.draw(); }).observe(this.cv);
+  }
+  q(s) { return this.root.querySelector(s); }
+  get frames() { return this.detail && this.st ? this.detail.stations[this.st].frames : []; }
+  get labels() { return this.detail && this.st ? (this.detail.labels[this.st] || {}) : {}; }
+  firstInteresting() {
+    const f = this.frames;
+    let k = f.findIndex(x => x.defect); if (k < 0) k = f.findIndex(x => (x.cands || []).length || (x.defects || []).length);
+    return Math.max(0, k);
+  }
+  async load(id, prefSt) {
+    if (!id) return;
+    const d = await api("/api/cycle?id=" + encodeURIComponent(id));
+    const sts = Object.keys(d.stations || {});
+    this.detail = d; this.id = id;
+    if (!sts.length) { this.st = null; this.img = null; this.q(".v-title").textContent = "Ciclo senza foto registrate"; this.q(".strip").innerHTML = ""; this.draw(); return; }
+    this.st = sts.includes(prefSt) ? prefSt : (sts.includes(this.st) ? this.st : sts[0]);
+    const sel = this.q(".v-st"); sel.innerHTML = sts.map(s => `<option>${esc(s)}</option>`).join(""); sel.value = this.st;
+    sel.style.display = sts.length > 1 ? "" : "none";
+    this.i = this.firstInteresting();
+    this.refresh();
+  }
+  refresh() {
+    const m = this.detail.stations[this.st];
+    this.q(".v-title").innerHTML = `${esc(this.st.toUpperCase())} <span class="${esc(m.status)}">${esc(m.status)}</span>`;
+    const cls = (S && S.stations[this.st] ? S.stations[this.st].classes : ["crack"]);
+    const sel = this.q(".v-cls"), keep = sel.value;
+    sel.innerHTML = cls.map(c => `<option>${esc(c)}</option>`).join(""); if (cls.includes(keep)) sel.value = keep;
+    this.go(this.i, true);
+  }
+  strip() {
+    const lab = this.labels;
+    this.q(".strip").innerHTML = this.frames.map((f, k) =>
+      `<i data-k="${k}" title="foto ${k + 1}" class="${f.defect ? "d" : ((f.cands || []).length ? "c" : "")} ${lab[k] ? "l" : ""} ${k === this.i ? "cur" : ""}"></i>`).join("");
+    this.q(".strip").querySelectorAll("i").forEach(el => el.onclick = () => this.go(+el.dataset.k));
+  }
+  go(k, force) {
+    const n = this.frames.length; if (!n) return;
+    k = Math.max(0, Math.min(n - 1, k));
+    if (this.dirty && !force && k !== this.i && !confirm("Ci sono box non salvati su questa foto. Li scarto?")) return;
+    this.i = k; this.dirty = false;
+    const lab = this.labels[k];
+    this.boxes = lab ? lab.boxes.map(b => ({...b})) : [];
+    const f = this.frames[k], m = this.detail.stations[this.st];
+    const defs = (f.defects || []).map(d => `${d.class} ${d.confidence.toFixed(2)}${d.cla_conf != null ? " / NOK " + d.cla_conf.toFixed(2) : ""}`).join(", ");
+    this.q(".v-info").textContent = `foto ${k + 1} di ${n} · t=${Math.round(f.t_ms)} ms · ${defs ? "difetti: " + defs : "nessun difetto per il modello"}` +
+      (lab ? (lab.null ? " · ETICHETTATA: senza difetti" : ` · ETICHETTATA: ${lab.boxes.length} box`) : "");
+    this.strip();
+    const img = new Image(), id = this.id, st = this.st;
+    img.onload = () => { if (id === this.id && st === this.st && k === this.i) { const first = !this.img || this.img.width !== img.width || this.img.height !== img.height; this.img = img; if (first) this.fit(); this.draw(); } };
+    img.src = `/frame?id=${encodeURIComponent(id)}&st=${st}&i=${k}`;
+    void m;
+  }
+  fit() {
+    const r = this.cv.getBoundingClientRect(); this.cv.width = Math.max(50, r.width); this.cv.height = Math.max(50, r.height);
+    if (!this.img) return;
+    this.z = Math.min(this.cv.width / this.img.width, this.cv.height / this.img.height);
+    this.ox = (this.cv.width - this.img.width * this.z) / 2; this.oy = (this.cv.height - this.img.height * this.z) / 2;
+  }
+  toImg(e) { const r = this.cv.getBoundingClientRect(); return [(e.clientX - r.left - this.ox) / this.z, (e.clientY - r.top - this.oy) / this.z]; }
+  zoom(e, f) {
+    const r = this.cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const z = Math.max(0.05, Math.min(12, this.z * f));
+    this.ox = mx - (mx - this.ox) * z / this.z; this.oy = my - (my - this.oy) * z / this.z; this.z = z; this.draw();
+  }
+  down(e) {
+    if (!this.img) return;
+    if (e.button === 0) { const [x, y] = this.toImg(e); this.drag = {kind:"box", x0:x, y0:y, x1:x, y1:y}; }
+    else { this.drag = {kind:"pan", sx:e.clientX, sy:e.clientY, ox:this.ox, oy:this.oy}; e.preventDefault(); }
+  }
+  move(e) {
+    if (!this.drag) return;
+    if (this.drag.kind === "pan") { this.ox = this.drag.ox + e.clientX - this.drag.sx; this.oy = this.drag.oy + e.clientY - this.drag.sy; }
+    else { const [x, y] = this.toImg(e); this.drag.x1 = x; this.drag.y1 = y; }
+    this.draw();
+  }
+  up() {
+    const d = this.drag; this.drag = null; if (!d || d.kind !== "box" || !this.img) return;
+    const x0 = Math.max(0, Math.min(d.x0, d.x1)), y0 = Math.max(0, Math.min(d.y0, d.y1));
+    const x1 = Math.min(this.img.width, Math.max(d.x0, d.x1)), y1 = Math.min(this.img.height, Math.max(d.y0, d.y1));
+    if (x1 - x0 >= 4 && y1 - y0 >= 4) { this.boxes.push({x0:Math.round(x0), y0:Math.round(y0), x1:Math.round(x1), y1:Math.round(y1), cls:this.q(".v-cls").value}); this.dirty = true; }
+    this.draw();
+  }
+  rect(x0, y0, x1, y1, color, text, lw) {
+    const c = this.ctx, X = x0 * this.z + this.ox, Y = y0 * this.z + this.oy, W = (x1 - x0) * this.z, H = (y1 - y0) * this.z;
+    c.strokeStyle = color; c.lineWidth = lw || 2; c.strokeRect(X, Y, W, H);
+    if (text) { c.font = "13px system-ui"; const tw = c.measureText(text).width + 8; c.fillStyle = color; c.fillRect(X, Y - 18, tw, 18); c.fillStyle = "#000"; c.fillText(text, X + 4, Y - 5); }
+  }
+  draw() {
+    const c = this.ctx; c.fillStyle = "#000"; c.fillRect(0, 0, this.cv.width, this.cv.height);
+    if (!this.img) return;
+    c.imageSmoothingEnabled = this.z < 2;
+    c.drawImage(this.img, this.ox, this.oy, this.img.width * this.z, this.img.height * this.z);
+    const f = this.frames[this.i];
+    if (f && this.q(".v-model").checked) {
+      const cands = {}; (f.cands || []).forEach(k => cands[k.rank] = k);
+      (f.preds || []).forEach((p, k) => {
+        const k0 = cands[k]; let color = "#9aa3ad", text = `${p.class} ${p.confidence.toFixed(2)}`;
+        if (f.cands) { if (k0) { color = k0.nok ? "#ff5b61" : "#f0b84a"; text += ` | ${k0.label} ${k0.conf.toFixed(2)}`; } }
+        else color = (f.defects || []).some(d => d.class === p.class && Math.abs(d.confidence - p.confidence) < 1e-6) ? "#ff5b61" : "#58d68d";
+        this.rect(p.x - p.width / 2, p.y - p.height / 2, p.x + p.width / 2, p.y + p.height / 2, color, text, 1.5);
+      });
+    }
+    this.boxes.forEach(b => this.rect(b.x0, b.y0, b.x1, b.y1, "#4c8dff", b.cls, 3));
+    const d = this.drag; if (d && d.kind === "box") this.rect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.max(d.x0, d.x1), Math.max(d.y0, d.y1), "#ffffff", "", 1);
+  }
+  msg(t, bad) { const m = this.q(".v-msg"); m.textContent = t; m.style.color = bad ? "var(--nok)" : "var(--ok)"; }
+  async save(asNull) {
+    if (!this.img) return;
+    if (!asNull && !this.boxes.length) { this.msg("Disegna almeno un box, oppure usa «Salva senza difetti».", true); return; }
+    if (asNull && this.boxes.length && !confirm("Salvo senza difetti e scarto i box disegnati?")) return;
+    const r = await api("/api/label", {id:this.id, st:this.st, i:this.i, boxes:asNull ? [] : this.boxes});
+    if (!r.ok) { this.msg(r.note || "errore", true); return; }
+    this.detail.labels[this.st] = this.detail.labels[this.st] || {};
+    this.detail.labels[this.st][this.i] = {boxes:r.label.boxes, null:r.label.null};
+    this.dirty = false; this.msg(`Salvata: ${r.label.name} (${r.label.null ? "senza difetti" : r.label.boxes.length + " box"}, ${r.label.files.length} file)`);
+    this.go(this.i, true); poll();
+  }
+  async unlabel() {
+    if (!this.labels[this.i]) return;
+    await api("/api/unlabel", {id:this.id, st:this.st, i:this.i});
+    delete this.detail.labels[this.st][this.i]; this.dirty = false; this.msg("Etichetta eliminata."); this.go(this.i, true); poll();
+  }
+}
+const vVal = new Viewer($("#val-viewer")), vMan = new Viewer($("#man-viewer"));
+
+// ------------------------------------------------------------------ state polling
+const OUT = {TP:"preso", TN:"corretto", FN:"FALSO NEGATIVO", FP:"FALSO POSITIVO", ERR:"errore"};
+function rowsOf() { return S ? (S.session ? S.session.rows : S.recent.filter(c => c.mode === "plc")) : []; }
+function renderVal() {
+  const s = S.session, rows = rowsOf();
+  $("#sess-off").style.display = s ? "none" : ""; $("#sess-on").style.display = s ? "" : "none";
+  if (s) {
+    $("#sess-label").textContent = s.name + " (" + s.judged.join("+") + ")";
+    $$("#sess-on button[data-def]").forEach(b => b.classList.toggle("on", b.dataset.def === s.default_truth));
+    const m = s.summary;
+    $("#sess-sum").innerHTML = `difettate ${m.n_defect}: mancate <b class="${m.FN ? "NOK" : "OK"}">${m.FN}</b> · buone ${m.n_good}: scartate <b class="${m.FP ? "NOK" : "OK"}">${m.FP}</b>` +
+      (m.ERR_defect + m.ERR_good ? ` · errori ${m.ERR_defect + m.ERR_good}` : "") + (m.no_truth ? ` · senza realtà ${m.no_truth}` : "");
+  } else $("#sess-sum").textContent = "";
+  if (followLast && rows.length && rows[0].id !== selId) select(rows[0].id, false);
+  $("#val-rows").innerHTML = rows.map(r => {
+    const res = r.results || {}, st = k => res[k] ? `<span class="${esc(res[k].status)}">${esc(res[k].status)}</span> <span class="dim small">${res[k].frames ?? ""}</span>` : "";
+    const truth = r.truth === "defect" ? "difettata" : r.truth === "good" ? "buona" : "";
+    return `<tr data-id="${esc(r.id)}" class="${r.id === selId ? "sel" : ""}" style="${r.void ? "opacity:.4;text-decoration:line-through" : ""}">
+      <td>${hhmmss(r.t)}</td><td><input type="text" value="${esc(r.bottle || "")}" size="4" data-bottle="${esc(r.id)}" ${s ? "" : "disabled"}></td>
+      <td>${st("lip")}</td><td>${st("body")}</td><td>${truth}</td>
+      <td>${r.outcome ? `<span class="tag ${r.outcome}">${OUT[r.outcome]}</span>` : ""}</td><td>${r.labels || ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="dim">Nessun ciclo ancora.</td></tr>`;
+  $$("#val-rows tr[data-id]").forEach(tr => tr.onclick = e => { if (e.target.tagName !== "INPUT") select(tr.dataset.id, true); });
+  $$("#val-rows input[data-bottle]").forEach(inp => {
+    inp.onchange = () => api("/api/cycle/set", {id:inp.dataset.bottle, bottle:inp.value}).then(poll);
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") inp.blur(); };
+  });
+  const r = rows.find(x => x.id === selId) || rows[0], b = $("#banner");
+  if (!r) return;
+  const lip = (r.results.lip || {}).status || "?", v = r.verdict;
+  b.className = r.outcome === "FN" || r.outcome === "FP" ? "bad" : (r.outcome === "ERR" || v === "ERR" ? "warn" : (r.outcome ? "good" : ""));
+  const head = r.outcome ? OUT[r.outcome].toUpperCase() : `Sistema: ${v}`;
+  b.innerHTML = `${esc(head)} <small>ciclo delle ${hhmmss(r.t)} · sistema ${esc(v)} (lip ${esc(lip)}${r.results.body ? ", body " + esc(r.results.body.status) : ""})` +
+    `${r.truth ? " · realtà: " + (r.truth === "defect" ? "difettata" : "buona") : " · realtà non indicata: premi D o B"}${r.void ? " · ANNULLATO" : ""}</small>`;
+}
+function select(id, manual) {
+  if (manual) followLast = rowsOf().length ? rowsOf()[0].id === id : true;
+  if (id === selId) return;
+  selId = id; $$("#val-rows tr").forEach(tr => tr.classList.toggle("sel", tr.dataset.id === id));
+  const row = rowsOf().find(r => r.id === id);
+  const tryLoad = n => vVal.load(id, "lip").then(() => { if (!vVal.frames.length && n > 0 && selId === id) setTimeout(() => tryLoad(n - 1), 700); });
+  if (row) tryLoad(8);
+}
+function renderHeader() {
+  $("#st-pills").innerHTML = Object.entries(S.stations).map(([k, v]) => `<span class="pill ${v.ready ? "ok" : "bad"}" title="${esc(v.detail)}">${esc(k)} ${esc(v.state)}</span>`).join(" ");
+  const y = S.sync; $("#sync-pill").textContent = y.enabled ? `S3: ${y.uploaded} caricati${y.pending ? ", " + y.pending + " in attesa" : ""}${y.last_error ? " · ERRORE" : ""}` : "S3 dataset: spento";
+  $("#sync-pill").className = "pill " + (y.last_error ? "bad" : ""); $("#sync-pill").title = y.last_error || y.target || "";
+  $("#sync-info").textContent = (y.target || "") + (y.last_error ? " — " + y.last_error : "");
+  for (const id of ["man-st", "cap-st"]) { const sel = $("#" + id); if (!sel.options.length) { sel.innerHTML = Object.keys(S.stations).map(k => `<option>${esc(k)}</option>`).join(""); sel.dispatchEvent(new Event("change")); } }
+}
+async function poll() {
+  try { S = await api("/api/state"); } catch (e) { $("#st-pills").innerHTML = `<span class="pill bad">console non raggiungibile</span>`; return; }
+  renderHeader(); if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.bottle) return; renderVal();
+}
+if (S) { renderHeader(); renderVal(); }
+setInterval(poll, 700); poll();
+
+// ------------------------------------------------------------------ session buttons
+$("#sess-start").onclick = async () => {
+  const r = await api("/api/session/start", {name:$("#sess-name").value.trim(), truth:""});
+  if (!r.ok) alert(r.note); selId = null; followLast = true; poll();
+};
+$("#sess-stop").onclick = async () => { if (confirm("Chiudo la sessione? Potrai riaprirla con lo stesso nome.")) { await api("/api/session/stop", {}); selId = null; poll(); } };
+$$("#sess-on button[data-def]").forEach(b => b.onclick = () => api("/api/session/default", {truth:b.dataset.def}).then(poll));
+const setSel = f => { if (S && S.session && selId) api("/api/cycle/set", {id:selId, ...f}).then(poll); };
+
+// ------------------------------------------------------------------ manual inference
+$("#man-st").onchange = () => { if (S) $("#man-win").value = S.stations[$("#man-st").value].window_s; };
+let manBusy = false;
+async function manualGo() {
+  if (manBusy) return; manBusy = true; $("#man-go").disabled = true; $("#man-msg").textContent = "inferenza in corso…";
+  const st = $("#man-st").value, r = await api("/api/manual", {st, window_s:parseFloat($("#man-win").value) || null});
+  manBusy = false; $("#man-go").disabled = false;
+  if (!r.ok) { $("#man-msg").textContent = "Non eseguita: " + (r.note || ""); return; }
+  $("#man-msg").textContent = `fatto in ${Math.round(r.elapsed_ms)} ms · salvate in ${r.dir || "?"}`;
+  await vMan.load(r.id, st);
+  const fr = vMan.frames, bad = fr.filter(f => (f.defects || []).length).length;
+  $("#man-sum").innerHTML = `Foto inferenziate: <b>${fr.length}</b> · con difetti: <b class="${bad ? "NOK" : "OK"}">${bad}</b> · risultato <span class="${esc(r.status)}">${esc(r.status)}</span>`;
+  $("#man-rows").innerHTML = fr.map((f, k) => {
+    const d = f.defects || [], by = {}; d.forEach(x => (by[x.class] = by[x.class] || []).push(x.confidence.toFixed(2)));
+    return `<tr data-k="${k}"><td>foto ${k + 1}</td><td class="${d.length ? "NOK" : "dim"}">${d.length}</td><td>${Object.entries(by).map(([c, v]) => `${esc(c)} (${v.join(", ")})`).join("; ") || `<span class="dim">${(f.cands || []).length ? (f.cands.length + " candidati scartati") : "—"}</span>`}</td></tr>`;
+  }).join("");
+  $$("#man-rows tr").forEach(tr => tr.onclick = () => { vMan.go(+tr.dataset.k); $$("#man-rows tr").forEach(x => x.classList.toggle("sel", x === tr)); });
+}
+$("#man-go").onclick = manualGo;
+
+// ------------------------------------------------------------------ capture
+let liveOn = false;
+async function liveLoop() {
+  if (liveOn) return; liveOn = true;
+  while (tab === "cap") {
+    const st = $("#cap-st").value;
+    try {
+      const r = await fetch("/live?st=" + st + "&_=" + Date.now());
+      if (r.ok) { const u = URL.createObjectURL(await r.blob()), old = $("#live").src; $("#live").src = u; if (old.startsWith("blob:")) URL.revokeObjectURL(old); }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 200));
+  }
+  liveOn = false;
+}
+function capInfo(r) {
+  $("#cap-count").textContent = r.count; $("#cap-dir").textContent = r.dir; $("#cap-last").innerHTML = (r.last || []).slice().reverse().map(esc).join("<br>");
+}
+async function captureGo() {
+  const r = await api("/api/capture", {st:$("#cap-st").value, full:$("#cap-full").checked});
+  $("#cap-msg").textContent = r.ok ? "salvata" : "Non salvata: " + (r.note || ""); capInfo(r);
+}
+$("#cap-go").onclick = captureGo;
+api("/api/capture").then(capInfo);
+
+// ------------------------------------------------------------------ report
+async function loadReport(name) {
+  const r = await api("/api/report" + (name ? "?name=" + encodeURIComponent(name) : ""));
+  const sel = $("#rep-name"); sel.innerHTML = (r.sessions || []).map(n => `<option ${n === r.name ? "selected" : ""}>${esc(n)}</option>`).join("");
+  if (!r.summary) { $("#rep-stats").innerHTML = ""; $("#rep-text").textContent = "Nessuna sessione."; return; }
+  const m = r.summary, box = (t, v, sub) => `<div class="panel stat"><span class="dim small">${t}</span><b>${v}</b><span class="small dim">${sub || ""}</span></div>`;
+  $("#rep-stats").innerHTML =
+    box("Difettate", m.n_defect, `prese ${m.TP} · mancate ${m.FN}`) +
+    box("Falsi negativi", pct(m.miss_rate), `con il 95% di confidenza sotto ${pct(m.miss_rate_upper)}`) +
+    box("Buone", m.n_good, `passate ${m.TN} · scartate ${m.FP}`) +
+    box("Falsi positivi", pct(m.false_reject_rate), `con il 95% di confidenza sotto ${pct(m.false_reject_upper)}`) +
+    box("Errori / annullati", `${m.ERR_defect + m.ERR_good} / ${m.void}`, `senza realtà: ${m.no_truth}`);
+  $("#rep-text").textContent = r.text;
+}
+$("#rep-go").onclick = () => loadReport($("#rep-name").value);
+$("#rep-name").onchange = () => loadReport($("#rep-name").value);
+$("#sync-go").onclick = () => api("/api/sync", {}).then(() => setTimeout(poll, 1500));
+
+// ------------------------------------------------------------------ keyboard
+document.addEventListener("keydown", e => {
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) && e.target.type !== "checkbox") return;
+  const k = e.key.toLowerCase(), v = tab === "val" ? vVal : tab === "man" ? vMan : null;
+  if (k === " ") { e.preventDefault(); if (tab === "man") manualGo(); else if (tab === "cap") captureGo(); return; }
+  if (v) {
+    if (k === "arrowleft") { v.go(v.i - 1); e.preventDefault(); return; }
+    if (k === "arrowright") { v.go(v.i + 1); e.preventDefault(); return; }
+    if (k === "s") { v.save(false); return; }
+    if (k === "n") { v.save(true); return; }
+  }
+  if (tab !== "val") return;
+  if (k === "d") setSel({truth:"defect"});
+  else if (k === "b") setSel({truth:"good"});
+  else if (k === "x") { const r = rowsOf().find(x => x.id === selId); if (r) setSel({void:!r.void}); }
+  else if (k === "arrowdown" || k === "arrowup") {
+    const rows = rowsOf(), i = rows.findIndex(r => r.id === selId), j = Math.max(0, Math.min(rows.length - 1, i + (k === "arrowdown" ? 1 : -1)));
+    if (rows[j]) select(rows[j].id, true); e.preventDefault(); renderVal();
+  }
+});
+</script>
+</body>
+</html>

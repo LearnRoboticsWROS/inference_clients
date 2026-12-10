@@ -30,6 +30,20 @@ preview:                          # last inspected frame of each station, as JPE
   enabled: true
   dir: /dev/shm/big400
 
+data_dir: ~/big400_data           # recorded cycles, captured photos, validation sessions, labelled dataset
+
+record:                           # frames of every PLC cycle on local disk (written after the answer)
+  enabled: true
+  stations: [lip]                 # about 30 MB per cycle and station
+  keep_cycles: 200                # older cycles are deleted, except those of a validation session
+
+console:                          # web page: capture, manual inference, validation, labelling
+  port: 8080                      # http://<jetson>:8080
+  judged: [lip]                   # stations that decide the outcome of a bottle in a validation session
+
+dataset:                          # labels made in the console, in Roboflow format
+  upload: true                    # copied to s3://<bucket>/<site>/dataset/...
+
 # ---------------------------------------------------------------------------- models
 # backend: tensorrt       engine built with tools/build_engine.py, runs inside the vision service
 # backend: roboflow_http  the Roboflow inference server (Docker), any Roboflow model; fallback
@@ -80,14 +94,14 @@ stations:
   body:
     type: detect
     camera: {serial: DA7572735, fps: 25.0, exposure_us: 10000, gain: 0}     # "Body Camera"
-    window_s: 3.0
+    window_s: 3.5                     # one turn of the bottle takes 3.1 s
     detector: body
     threshold: 0.72
     ok_classes: [logo, logo_front]
   body_cl:
     type: detect
     camera: {serial: DA7572725, fps: 25.0, exposure_us: 8000, gain: 0}      # "Body Camera-CL"
-    window_s: 3.0
+    window_s: 3.5
     detector: body_cl
     threshold: 0.60
     ok_classes: [logo, logo_front]

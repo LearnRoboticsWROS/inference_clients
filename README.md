@@ -118,6 +118,40 @@ Avvio automatico al boot e riavvio in caso di blocco: `sudo deploy/install_syste
 Ritorno alla v1: `scripts/v2.sh stop`, `docker start inference-server`, poi
 `scripts/run_all_inference.sh`.
 
+## Console: cattura, inferenza manuale, validazione, etichette
+
+`scripts/v2.sh start` avvia anche la console: una pagina web su `http://<jetson>:8080`, usabile dal
+monitor della Jetson o da un PC in rete. La console è solo un cliente del servizio visione: un trigger
+del PLC ha sempre la precedenza e fermarla non cambia nulla per il PLC.
+
+| Scheda | Cosa fa | Dove salva |
+|---|---|---|
+| Cattura foto | anteprima della telecamera, `spazio` = una foto | `~/big400_data/capture/<data>/`, solo in locale |
+| Inferenza manuale | `spazio` = una finestra di ispezione senza PLC; tabella con i difetti di ogni foto | `~/big400_data/cycles/<data>/<ora>_m<n>/<stazione>/` (foto raw + `annotated/`), solo in locale |
+| Validazione | ogni ciclo del PLC con la risposta del sistema; l'operatore indica se la bottiglia è difettata o buona e disegna i box | sessione in `~/big400_data/sessions/`, etichette in `~/big400_data/dataset/` e su S3 |
+| Report | matrice di confusione e limiti di confidenza di una sessione | – |
+
+Uso della scheda Validazione: dare un nome alla sessione, indicare se si stanno passando bottiglie
+difettate o buone (vale per tutti i cicli seguenti, si cambia con `D` / `B`), far partire i cicli dal
+PLC. Un ciclo sbagliato compare in rosso: lo si seleziona, si scorrono le foto (`←` `→`), si disegna
+il box sul difetto e si salva (`S`); per un falso positivo si salva la foto "senza difetti" (`N`).
+`X` annulla un ciclo fatto per errore.
+
+Le etichette sono già nel formato che Roboflow importa:
+
+    ~/big400_data/dataset/lip_det/labeled/   immagine + XML Pascal VOC   -> progetto di detection
+    ~/big400_data/dataset/lip_det/null/      immagini senza difetti      -> stesso progetto, come "null"
+    ~/big400_data/dataset/lip_cla/NOK|OK/    ritagli 224x224             -> progetto di classificazione
+    ~/big400_data/dataset/labels.jsonl       sessione, bottiglia, ciclo e foto di ogni etichetta
+
+e vengono copiate su `s3://<bucket>/<sito>/dataset/` (dal PC: `aws s3 sync s3://<bucket>/nice/dataset ./dataset`).
+Le immagini sono quelle che vede il modello (zona ritagliata), come quelle già caricate dalla produzione.
+
+I frame di ogni ciclo del PLC vengono registrati su disco (`record:` in `config/big400.yaml`, circa
+30 MB per ciclo per il lip). Restano gli ultimi 200 cicli, più tutti quelli di una sessione.
+
+Numeri di una sessione da terminale: `.venv-edge/bin/python -m big400.report ~/big400_data/sessions/<nome>.jsonl`
+
 ## Configurazione
 
 Tutto in `config/big400.yaml` (soglie, finestre, seriali telecamere, modelli, S3).
