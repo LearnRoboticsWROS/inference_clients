@@ -182,6 +182,14 @@ def main():
     check("session survives a console restart", con2.session is not None and len(con2.session["entries"]) == 4
           and con2.session["entries"][fp["id"]]["bottle"] == "17")
 
+    print("5b. deleting")
+    http("/api/capture/delete", {"all": True})
+    check("captured photos deleted", http("/api/capture")["count"] == 0 and not glob.glob(f"{data}/capture/*/*.png"))
+    http("/api/cycle/delete", {"id": miss["id"]})
+    check("cycle deleted with its photos and labels", not os.path.isdir(f"{data}/{miss['id']}")
+          and not os.path.exists(f"{data}/dataset/lip_det/null/{name}.jpg") and http("/api/state")["session"]["count"] == 3
+          and http("/api/report")["summary"]["FN"] == 0)
+
     print("6. the PLC wins over the console")
     res = {}
     t = threading.Thread(target=lambda: res.update(http("/api/manual", {"st": "lip", "window_s": 3.0})))
@@ -193,6 +201,9 @@ def main():
           and row["results"]["lip"]["status"] == "OK" and row["results"]["lip"]["elapsed_ms"] < 480, f"{res.get('note')} / {row['results']['lip']}")
 
     time.sleep(float(os.environ.get("BIG400_TEST_HOLD", 0)))       # keep the page up to look at it
+    http("/api/session/delete", {"name": "t1"})
+    check("session deleted with all its cycles", http("/api/state")["session"] is None and not os.path.exists(f"{data}/sessions/t1.jsonl")
+          and not glob.glob(f"{data}/cycles/*/*_c*") and not glob.glob(f"{data}/dataset/lip_det/*/*.jpg"))
     print("\nALL CHECKS PASSED" if not failures else f"\n{len(failures)} FAILED: {failures}")
     return 1 if failures else 0
 

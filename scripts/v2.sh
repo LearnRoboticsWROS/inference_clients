@@ -50,6 +50,11 @@ case "${1:-status}" in
   stop) stop;;
   restart) stop; shift; start "$@";;
   status) status;;
+  console)   # restart only the web console; the inspection keeps running
+    if alive console; then kill "$(cat "$RUN/console.pid")" 2>/dev/null; sleep 0.5; fi
+    env_setup
+    setsid nohup "$PY" -u -m big400.console >> "$LOGS/console.out" 2>&1 < /dev/null &
+    echo $! > "$RUN/console.pid"; echo "console restarted (pid $!)";;
   logs) tail -F "$LOGS/vision.log" "$LOGS/orchestrator.log";;
-  *) echo "usage: $0 start|stop|restart|status|logs"; exit 2;;
+  *) echo "usage: $0 start|stop|restart|status|logs|console"; exit 2;;
 esac

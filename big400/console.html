@@ -86,7 +86,7 @@
   <div class="row">
     <div class="panel" style="flex:0 1 560px">
       <div class="small dim" style="margin-bottom:6px">Selected cycle:
-        <span class="kbd">D</span> is defective &nbsp; <span class="kbd">G</span> is good &nbsp; <span class="kbd">X</span> void cycle &nbsp; <span class="kbd">↑</span><span class="kbd">↓</span> move</div>
+        <span class="kbd">D</span> is defective &nbsp; <span class="kbd">G</span> is good &nbsp; <span class="kbd">X</span> void cycle &nbsp; <span class="kbd">↑</span><span class="kbd">↓</span> move &nbsp; <span class="kbd">Del</span> delete cycle and its photos</div>
       <div class="scroll"><table>
         <thead><tr><th>time</th><th>no.</th><th>lip</th><th>body</th><th>truth</th><th>outcome</th><th>labels</th></tr></thead>
         <tbody id="val-rows"></tbody>
@@ -103,6 +103,7 @@
       Camera <select id="man-st"></select>
       Duration (s) <input type="number" id="man-win" step="0.5" min="0.5" max="10" style="width:80px">
       <button class="b pri" id="man-go">Run inference <span class="kbd">space</span></button>
+      <button class="b" id="man-del" style="display:none">Delete this inference</button>
       <span id="man-msg" class="dim"></span>
     </div>
   </div>
@@ -133,6 +134,7 @@
     <div class="panel" style="min-width:320px">
       <div>Photos saved today: <b id="cap-count">0</b></div>
       <div class="small dim" id="cap-dir"></div>
+      <button class="b" id="cap-delall" style="margin-top:8px">Delete all photos of today</button>
       <div class="small" id="cap-last" style="margin-top:8px"></div>
       <div class="small dim" style="margin-top:10px">Photos stay on the Jetson only (no AWS).<br>This is the image the model sees (cropped region).</div>
     </div>
@@ -144,6 +146,7 @@
   <div class="panel" style="margin-bottom:12px">
     <div class="row" style="align-items:center">
       Session <select id="rep-name"></select> <button class="b" id="rep-go">Refresh</button>
+      <button class="b" id="rep-del">Delete session</button>
       <button class="b" id="sync-go">Upload the dataset to S3 now</button>
       <span class="dim small" id="sync-info"></span>
     </div>
@@ -220,6 +223,8 @@ class Viewer {
     new ResizeObserver(() => { this.fit(); this.draw(); }).observe(this.cv);
   }
   q(s) { return this.root.querySelector(s); }
+  clear() { this.detail = null; this.id = null; this.st = null; this.img = null; this.boxes = []; this.dirty = false;
+    this.q(".v-title").textContent = "No cycle selected"; this.q(".v-info").textContent = ""; this.q(".strip").innerHTML = ""; this.draw(); }
   get frames() { return this.detail && this.st ? this.detail.stations[this.st].frames : []; }
   get labels() { return this.detail && this.st ? (this.detail.labels[this.st] || {}) : {}; }
   firstInteresting() {
@@ -407,6 +412,10 @@ $("#sess-start").onclick = async () => {
 };
 $("#sess-stop").onclick = async () => { if (confirm("Close the session? You can reopen it with the same name.")) { await api("/api/session/stop", {}); selId = null; poll(); } };
 $$("#sess-on button[data-def]").forEach(b => b.onclick = () => api("/api/session/default", {truth:b.dataset.def}).then(poll));
+async function delCycle() {
+  if (!selId || !confirm("Delete this cycle with its photos and labels?")) return;
+  await api("/api/cycle/delete", {id:selId}); selId = null; followLast = true; vVal.clear(); poll();
+}
 const setSel = f => { if (S && S.session && selId) api("/api/cycle/set", {id:selId, ...f}).then(poll); };
 
 // ------------------------------------------------------------------ manual inference
@@ -417,6 +426,7 @@ async function manualGo() {
   const st = $("#man-st").value, r = await api("/api/manual", {st, window_s:parseFloat($("#man-win").value) || null});
   manBusy = false; $("#man-go").disabled = false;
   if (!r.ok) { $("#man-msg").textContent = "Not run: " + (r.note || ""); return; }
+  $("#man-del").style.display = "";
   $("#man-msg").textContent = `done in ${Math.round(r.elapsed_ms)} ms · saved in ${r.dir || "?"}`;
   await vMan.load(r.id, st);
   const fr = vMan.frames, bad = fr.filter(f => (f.defects || []).length).length;
@@ -428,6 +438,10 @@ async function manualGo() {
   $$("#man-rows tr").forEach(tr => tr.onclick = () => { vMan.go(+tr.dataset.k); $$("#man-rows tr").forEach(x => x.classList.toggle("sel", x === tr)); });
 }
 $("#man-go").onclick = manualGo;
+$("#man-del").onclick = async () => {
+  if (!vMan.id || !confirm("Delete all the photos of this inference?")) return;
+  await api("/api/cycle/delete", {id:vMan.id}); vMan.clear(); $("#man-rows").innerHTML = ""; $("#man-sum").textContent = "Deleted."; $("#man-msg").textContent = ""; $("#man-del").style.display = "none";
+};
 
 // ------------------------------------------------------------------ capture
 let liveOn = false;
@@ -444,13 +458,15 @@ async function liveLoop() {
   liveOn = false;
 }
 function capInfo(r) {
-  $("#cap-count").textContent = r.count; $("#cap-dir").textContent = r.dir; $("#cap-last").innerHTML = (r.last || []).slice().reverse().map(esc).join("<br>");
+  $("#cap-count").textContent = r.count; $("#cap-dir").textContent = r.dir; $("#cap-last").innerHTML = (r.last || []).slice().reverse().map(f => `<div style="margin:3px 0">${esc(f)} <button class="b" data-del="${esc(f)}" style="padding:0 8px">Delete</button></div>`).join("");
+  $$("#cap-last button[data-del]").forEach(b => b.onclick = () => api("/api/capture/delete", {file:b.dataset.del}).then(() => api("/api/capture")).then(capInfo));
 }
 async function captureGo() {
   const r = await api("/api/capture", {st:$("#cap-st").value, full:$("#cap-full").checked});
   $("#cap-msg").textContent = r.ok ? "saved" : "Not saved: " + (r.note || ""); capInfo(r);
 }
 $("#cap-go").onclick = captureGo;
+$("#cap-delall").onclick = () => { if (confirm("Delete all the photos captured today?")) api("/api/capture/delete", {all:true}).then(() => api("/api/capture")).then(capInfo); };
 api("/api/capture").then(capInfo);
 
 // ------------------------------------------------------------------ report
@@ -468,6 +484,10 @@ async function loadReport(name) {
   $("#rep-text").textContent = r.text;
 }
 $("#rep-go").onclick = () => loadReport($("#rep-name").value);
+$("#rep-del").onclick = async () => {
+  const n = $("#rep-name").value;
+  if (n && confirm(`Delete session ${n} with all its cycles, photos and labels?`)) { await api("/api/session/delete", {name:n}); selId = null; loadReport(); poll(); }
+};
 $("#rep-name").onchange = () => loadReport($("#rep-name").value);
 $("#sync-go").onclick = () => api("/api/sync", {}).then(() => setTimeout(poll, 1500));
 
@@ -485,6 +505,7 @@ document.addEventListener("keydown", e => {
   if (tab !== "val") return;
   if (k === "d") setSel({truth:"defect"});
   else if (k === "g") setSel({truth:"good"});
+  else if (k === "delete") delCycle();
   else if (k === "x") { const r = rowsOf().find(x => x.id === selId); if (r) setSel({void:!r.void}); }
   else if (k === "arrowdown" || k === "arrowup") {
     const rows = rowsOf(), i = rows.findIndex(r => r.id === selId), j = Math.max(0, Math.min(rows.length - 1, i + (k === "arrowdown" ? 1 : -1)));

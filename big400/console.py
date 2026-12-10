@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -155,6 +156,50 @@ class Console:
         except OSError:
             files = []
         return {"dir": d, "count": len(files), "last": files[-8:]}
+
+    def capture_delete(self, name=None):
+        """Delete one photo of today (with its full frame), or all of them when no name is given."""
+        d = os.path.join(self.data, "capture", time.strftime("%Y%m%d"))
+        names = [name] if name else ([f for f in os.listdir(d) if f.endswith(".png")] if os.path.isdir(d) else [])
+        for f in names:
+            if not re.match(r"^[\w\-]+\.png$", f):
+                raise ValueError("bad file name")
+            for p in (os.path.join(d, f), os.path.join(d, f[:-4] + "_full.png")):
+                if os.path.exists(p):
+                    os.remove(p)
+
+    def cycle_delete(self, cid):
+        """Remove a cycle everywhere: recorded photos, labels made on them, its line in the open session."""
+        if not REC_RE.match(cid):
+            raise ValueError("bad cycle id")
+        base = os.path.join(self.data, cid)
+        if os.path.isdir(base):
+            for st in os.listdir(base):
+                if os.path.isdir(os.path.join(base, st)):
+                    for i in list(self.ds.labels_of(cid, st)):
+                        self.ds.remove(cid, st, i)
+            shutil.rmtree(base, ignore_errors=True)
+        with self.lock:
+            self.cycles.pop(cid, None)
+            if self.session is not None and cid in self.session["entries"]:
+                del self.session["entries"][cid]
+                self._event({"ev": "delete", "id": cid})
+
+    def session_delete(self, name):
+        """Delete a session with the photos and labels of all its cycles."""
+        if not NAME_RE.match(name or "") or not os.path.exists(self._session_path(name)):
+            raise ValueError("unknown session")
+        with self.lock:
+            if self.session is not None and self.session["name"] == name:
+                self.session = None
+                try:
+                    os.remove(os.path.join(self.sessions_dir, ".active"))
+                except OSError:
+                    pass
+        for c in report.load_session(self._session_path(name))[1]:
+            self.cycle_delete(c["id"])
+        os.remove(self._session_path(name))
+        self.sync.sync_now()
 
     def manual(self, station, window_s=None):
         if station not in self.cfg["stations"]:
@@ -450,6 +495,12 @@ class Handler(BaseHTTPRequestHandler):
             c.unlabel(b["id"], b["st"], b["i"])
         elif u.path == "/api/sync":
             c.sync.sync_now()
+        elif u.path == "/api/capture/delete":
+            c.capture_delete(None if b.get("all") else b["file"])
+        elif u.path == "/api/cycle/delete":
+            c.cycle_delete(b["id"])
+        elif u.path == "/api/session/delete":
+            c.session_delete(b.get("name"))
         else:
             return self._send(404, {"ok": False, "note": "not found"})
         self._send(200, {"ok": True})

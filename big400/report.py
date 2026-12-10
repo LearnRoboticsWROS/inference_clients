@@ -80,6 +80,8 @@ def load_session(path):
                 meta["stopped"] = e.get("t")
             elif ev == "cycle":
                 cycles[e["id"]] = e
+            elif ev == "delete":
+                cycles.pop(e.get("id"), None)
             elif ev == "set" and e.get("id") in cycles:
                 cycles[e["id"]].update({k: v for k, v in e.items() if k not in ("ev", "id", "t")})
             elif ev == "label" and e.get("id") in cycles:
