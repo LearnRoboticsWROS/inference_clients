@@ -65,11 +65,11 @@ class VisionService:
                                     "frames": 0, "elapsed_ms": 0.0, "note": "station not configured",
                                     "mode": mode, "rec": rec})
             else:
-                st.trigger(cycle, mode, rec, self.recorder.wants(name, mode), msg.get("window_s"))
+                st.trigger(cycle, mode, rec, self.recorder.wants(name, mode), msg.get("window_s"), msg.get("shots"))
 
     def status(self):
         return {"type": "status", "stations": {n: s.snapshot() for n, s in self.stations.items()},
-                "upload": self.uploader.stats, "record": self.recorder.stats}
+                "upload": self.uploader.stats, "record": self.recorder.stats, "caps": ["shots"]}
 
     def run(self):
         self.uploader.start()

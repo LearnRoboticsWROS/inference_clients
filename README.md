@@ -150,6 +150,19 @@ Le immagini sono quelle che vede il modello (zona ritagliata), come quelle già 
 I frame di ogni ciclo del PLC vengono registrati su disco (`record:` in `config/big400.yaml`, circa
 30 MB per ciclo per il lip). Restano gli ultimi 200 cicli, più tutti quelli di una sessione.
 
+**Validazione manuale (un fotogramma alla volta).** Con una sessione aperta, `spazio` (o *Inspect one
+frame*) ispeziona UN solo fotogramma della bottiglia messa in posizione a mano, senza PLC: stesso codice
+e stessi modelli di un fotogramma del ciclo automatico, quindi stesso risultato e stesso tempo (mostrato
+in ms accanto al risultato). Ogni fotogramma è una riga della sessione: `A` accetta la risposta del
+sistema, `D`/`G` la correggono, un'etichetta salvata (box o "no defect") imposta anche la verità.
+*Bottle no.* e `B` (bottiglia successiva) raggruppano i fotogrammi della stessa bottiglia: il report
+riporta i numeri per fotogramma e per bottiglia.
+
+**Copie su S3 a richiesta** (pulsanti *Upload*), tutte sotto `s3://<bucket>/<sito>/`:
+`capture/<data>/` (foto di Capture), `manual/<data>/<prova>/` (foto raw, annotate e tabella di una
+inferenza manuale), `validation/<sessione>/` (registro, report, foto dei cicli sbagliati e di tutti i
+fotogrammi singoli). `dataset/` e i NOK di produzione (`lip/`, `body/`, `body_cl/`) restano automatici.
+
 Numeri di una sessione da terminale: `.venv-edge/bin/python -m big400.report ~/big400_data/sessions/<nome>.jsonl`
 
 ## Configurazione

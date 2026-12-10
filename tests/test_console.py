@@ -200,6 +200,45 @@ def main():
     check("manual window interrupted, PLC cycle answered on time", res.get("ok") is False and row["cycle"] == 5
           and row["results"]["lip"]["status"] == "OK" and row["results"]["lip"]["elapsed_ms"] < 480, f"{res.get('note')} / {row['results']['lip']}")
 
+    print("7. manual validation: one frame at a time")
+    http("/api/session/default", {"truth": "defect"})
+    http("/api/session/bottle", {"bottle": "7"})
+    n0 = http("/api/state")["session"]["count"]
+    t0 = time.monotonic()
+    s1 = http("/api/shot", {})                                       # detector finds nothing: a miss on this side
+    dt = time.monotonic() - t0
+    time.sleep(0.5)
+    d = http(f"/api/cycle?id={s1['id']}")
+    row = http("/api/state")["session"]["rows"][0]
+    check("one frame inspected, answered at once", s1["ok"] and s1["verdict"] == "OK" and dt < 1.0
+          and len(d["stations"]["lip"]["frames"]) == 1 and list(d["stations"]) == ["lip"], f"{dt:.2f}s {s1}")
+    check("the frame is a row of the session with the bottle number", row["id"] == s1["id"] and row["mode"] == "shot"
+          and row["bottle"] == "7" and row["outcome"] == "FN" and row["results"]["lip"]["frames"] == 1
+          and http("/api/state")["session"]["count"] == n0 + 1, str(row))
+    FAKES["lip_det"].preds, FAKES["lip_cla"].answer = [CRACK], ("NOK", 0.93)
+    s2 = http("/api/shot", {})                                       # same bottle turned by hand: caught
+    time.sleep(0.5)
+    http("/api/session/bottle", {"bottle": "8"})
+    s3 = http("/api/shot", {})                                       # next bottle, no defect visible on this side
+    time.sleep(0.5)
+    http("/api/label", {"id": s3["id"], "st": "lip", "i": 0, "boxes": []})
+    rows = {r["id"]: r for r in http("/api/state")["session"]["rows"]}
+    check("label on a single frame sets its truth", rows[s2["id"]]["outcome"] == "TP" and rows[s3["id"]]["truth"] == "good"
+          and rows[s3["id"]]["outcome"] == "FP", str(rows[s3["id"]]))
+    http("/api/label", {"id": s3["id"], "st": "lip", "i": 0, "boxes": [{"x0": 80, "y0": 60, "x1": 140, "y1": 120, "cls": "crack"}]})
+    rep = http("/api/report")
+    check("report per bottle: 2 defective bottles, none missed", rep["bottles"]["n_defect"] == 2 and rep["bottles"]["FN"] == 0
+          and "per bottle" in rep["text"], str(rep["bottles"]))
+    keys = [k for _, k in con._push_files("validation", "t1")]
+    check("session upload list: log, report, single frames", "nice/validation/t1/session.jsonl" in keys
+          and "nice/validation/t1/report.txt" in keys and sum(k.endswith("/lip/f000.png") for k in keys) >= 3
+          and http("/api/push", {"kind": "validation", "ref": "t1"})["ok"] is False, str(keys[:6]))
+    keys = [k for _, k in con._push_files("manual", s1["id"])]
+    check("manual upload list keeps raw and annotated", any(k.endswith("/lip/annotated/f000.jpg") for k in keys)
+          and all(k.startswith("nice/manual/") for k in keys), str(keys))
+    Console(cfg)                                                      # a restart keeps the bottle number
+    check("bottle number survives a restart", Console(cfg).session["bottle"] == "8")
+
     time.sleep(float(os.environ.get("BIG400_TEST_HOLD", 0)))       # keep the page up to look at it
     http("/api/session/delete", {"name": "t1"})
     check("session deleted with all its cycles", http("/api/state")["session"] is None and not os.path.exists(f"{data}/sessions/t1.jsonl")

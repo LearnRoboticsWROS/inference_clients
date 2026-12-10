@@ -83,6 +83,7 @@ class _Incomplete(Exception):
 
 
 class Station(threading.Thread):
+    SHOT_TIMEOUT_S = 2.0  # manual single frames: time allowed to get the frame from the camera
     SAFETY = 1.3          # a new frame starts only if 1.3 x its expected duration fits before the deadline
 
     def __init__(self, name, cfg, uploader, on_result, recorder=None):
@@ -116,9 +117,10 @@ class Station(threading.Thread):
     def ready(self):
         return self.state in ("READY", "RUNNING")
 
-    def trigger(self, cycle, mode="plc", rec=None, record=False, window_s=None):
+    def trigger(self, cycle, mode="plc", rec=None, record=False, window_s=None, shots=None):
         """Called from the IPC thread. mode "plc": a cycle started by the orchestrator;
-        "manual": a window started from the console (no early exit, no S3, never interrupts the PLC)."""
+        "manual": a window started from the console (no early exit, no S3, never interrupts the PLC);
+        with shots=N it stops after N inspected frames (one frame = exactly the work of one frame of a PLC cycle)."""
         tag = {"mode": mode, "rec": rec}
         if not self.ready:
             self._report(cycle, P.S_ERR_NOT_READY, 0, 0.0, f"{self.state}: {self.detail}", tag)
@@ -128,7 +130,8 @@ class Station(threading.Thread):
                             "frames": 0, "elapsed_ms": 0.0, "note": "a cycle is running", **tag})
             return
         self._trig = {"cycle": cycle, "t0": time.monotonic(), "wall0": time.time(), "mode": mode,
-                      "rec": rec, "record": bool(record and self.recorder), "window_s": window_s}
+                      "rec": rec, "record": bool(record and self.recorder), "window_s": window_s,
+                      "shots": max(0, int(shots or 0)) if mode != "plc" else 0}
         self._trig_evt.set()
 
     def request_snapshot(self, req):
@@ -262,6 +265,9 @@ class Station(threading.Thread):
         cycle, t0, wall0, mode = trig["cycle"], trig["t0"], trig["wall0"], trig["mode"]
         manual = mode != "plc"
         window_s = min(10.0, max(0.2, float(trig["window_s"]))) if (manual and trig.get("window_s")) else self.window_s
+        shots = trig.get("shots", 0)
+        if shots:
+            window_s = self.SHOT_TIMEOUT_S         # only the time allowed to get the frames
         early_exit = self.early_exit and not manual
         keep = [] if trig["record"] else None
         keep_max = self.recorder.max_frames if keep is not None else 0
@@ -312,11 +318,13 @@ class Station(threading.Thread):
                 found = found or res
                 if early_exit:
                     break
+            if shots and frames >= shots:
+                break
         elapsed = time.monotonic() - t0
 
         if found is not None:
             status = P.S_NOK
-        elif frames >= self.min_frames:
+        elif frames >= (min(self.min_frames, shots) if shots else self.min_frames):
             status = P.S_OK
         elif grabbed == 0:
             status = P.S_ERR_CAMERA
@@ -342,7 +350,7 @@ class Station(threading.Thread):
                 "rec": trig["rec"], "station": self.sname, "frames": keep, "annotate": manual,
                 "th": shown["th"] if shown else 0.0, "ok_classes": list(self.scfg.get("ok_classes", ())),
                 "meta": {"cycle": cycle, "mode": mode, "station": self.sname, "t": round(wall0, 3), "status": status,
-                         "frames_inspected": frames, "elapsed_ms": round(elapsed * 1000.0, 1), "window_s": window_s,
+                         "frames_inspected": frames, "elapsed_ms": round(elapsed * 1000.0, 1), "window_s": window_s, "shots": shots,
                          "camera": self.cam.info, "params": self._params()}})
         if grabbed == 0:
             self._set_state("ERROR", "no frames during the window")

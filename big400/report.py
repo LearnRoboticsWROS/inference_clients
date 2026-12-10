@@ -78,6 +78,10 @@ def load_session(path):
                 meta = e
             elif ev == "stop":
                 meta["stopped"] = e.get("t")
+            elif ev == "default":
+                meta["default_truth"] = e.get("default_truth", "")
+            elif ev == "bottle":
+                meta["bottle"] = e.get("bottle", "")
             elif ev == "cycle":
                 cycles[e["id"]] = e
             elif ev == "delete":
@@ -89,6 +93,23 @@ def load_session(path):
             elif ev == "unlabel" and e.get("id") in cycles:
                 cycles[e["id"]].get("labels", {}).pop(f"{e['station']}:{e['frame']}", None)
     return meta, list(cycles.values())
+
+
+def by_bottle(cycles):
+    """Manual validation: the single frames taken of one bottle (same bottle number) count as one bottle seen
+    from several sides, like the frames of a turn. Defective if the defect was visible in at least one frame;
+    caught if the system answered NOK on a frame where the defect was visible."""
+    groups = {}
+    for e in cycles:
+        if e.get("mode") == "shot" and not e.get("void") and e.get("bottle") and e.get("truth") in ("defect", "good"):
+            groups.setdefault(str(e["bottle"]), []).append(e)
+    out = []
+    for b, es in groups.items():
+        truth = "defect" if any(e["truth"] == "defect" for e in es) else "good"
+        vs = [e.get("verdict") for e in es if truth == "good" or e["truth"] == "defect"]
+        v = "NOK" if "NOK" in vs else ("OK" if all(x == "OK" for x in vs) else "ERR")
+        out.append({"id": f"{len(es)} frames", "bottle": b, "truth": truth, "verdict": v})
+    return out
 
 
 def summarize(cycles, conf=0.95):
@@ -126,6 +147,19 @@ def text(meta, cycles):
              f"good bottles rejected (false positives): {s['FP']} of {s['n_good']} = {pct(s['false_reject_rate'])}"
              f"   -> with {int(s['conf'] * 100)}% confidence below {pct(s['false_reject_upper'])}"]
     bad = [e for e in cycles if not e.get("void") and outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")]
+    shots = sum(1 for e in cycles if e.get("mode") == "shot")
+    if shots:
+        lines[1] += f"   of which single frames taken by hand: {shots}"
+        bb = by_bottle(cycles)
+        if bb:
+            sb = summarize(bb)
+            lines += ["", f"per bottle (frames with the same bottle number together): {len(bb)} bottles",
+                      f"  defective {sb['n_defect']}: missed {sb['FN']} = {pct(sb['miss_rate'])}"
+                      f"   -> with {int(sb['conf'] * 100)}% confidence below {pct(sb['miss_rate_upper'])}",
+                      f"  good {sb['n_good']}: rejected {sb['FP']} = {pct(sb['false_reject_rate'])}"
+                      f"   -> with {int(sb['conf'] * 100)}% confidence below {pct(sb['false_reject_upper'])}"]
+            lines += [f"  {outcome(e['verdict'], e['truth']):3s}  bottle {e['bottle']:>5}  ({e['id']})" for e in bb
+                      if outcome(e["verdict"], e["truth"]) in ("FN", "FP", "ERR")]
     if bad:
         lines += ["", "cycles to look at:"]
         lines += [f"  {outcome(e.get('verdict'), e.get('truth')):3s}  bottle {e.get('bottle') or '-':>5}  {e['id']}" for e in bad]

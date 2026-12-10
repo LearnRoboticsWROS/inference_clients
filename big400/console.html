@@ -59,6 +59,7 @@
   </nav>
   <span id="st-pills"></span>
   <span id="sync-pill" class="pill"></span>
+  <span id="push-pill" class="pill" style="display:none"></span>
 </header>
 <main>
 
@@ -80,6 +81,14 @@
         &nbsp; <button class="b" id="sess-stop">Close session</button>
       </span>
       <span id="sess-sum" class="dim" style="margin-left:auto"></span>
+    </div>
+    <div class="row" id="shot-bar" style="align-items:center;margin-top:10px;display:none">
+      <b>Manual validation</b>
+      <button class="b pri" id="shot-go">Inspect one frame <span class="kbd">space</span></button>
+      Bottle no. <input type="text" id="shot-bottle" size="5">
+      <button class="b" id="shot-next">Next bottle <span class="kbd">B</span></button>
+      <button class="b" id="shot-acc">Accept result <span class="kbd">A</span></button>
+      <span id="shot-msg" class="dim small">Bottle placed by hand: one frame through the same models as a PLC cycle. Then accept the result or correct it with a label.</span>
     </div>
   </div>
   <div id="banner">Waiting for a cycle<small>The result of the last PLC cycle appears here.</small></div>
@@ -104,6 +113,7 @@
       Duration (s) <input type="number" id="man-win" step="0.5" min="0.5" max="10" style="width:80px">
       <button class="b pri" id="man-go">Run inference <span class="kbd">space</span></button>
       <button class="b" id="man-del" style="display:none">Delete this inference</button>
+      <button class="b" id="man-up" style="display:none">Upload this inference to S3</button>
       <span id="man-msg" class="dim"></span>
     </div>
   </div>
@@ -135,8 +145,9 @@
       <div>Photos saved today: <b id="cap-count">0</b></div>
       <div class="small dim" id="cap-dir"></div>
       <button class="b" id="cap-delall" style="margin-top:8px">Delete all photos of today</button>
+      <button class="b" id="cap-up" style="margin-top:8px">Upload today's photos to S3</button>
       <div class="small" id="cap-last" style="margin-top:8px"></div>
-      <div class="small dim" style="margin-top:10px">Photos stay on the Jetson only (no AWS).<br>This is the image the model sees (cropped region).</div>
+      <div class="small dim" style="margin-top:10px">Photos stay on the Jetson until you press Upload.<br>This is the image the model sees (cropped region).</div>
     </div>
   </div>
 </section>
@@ -147,6 +158,7 @@
     <div class="row" style="align-items:center">
       Session <select id="rep-name"></select> <button class="b" id="rep-go">Refresh</button>
       <button class="b" id="rep-del">Delete session</button>
+      <button class="b" id="rep-up">Upload session to S3</button>
       <button class="b" id="sync-go">Upload the dataset to S3 now</button>
       <span class="dim small" id="sync-info"></span>
     </div>
@@ -353,8 +365,9 @@ const OUT = {TP:"caught", TN:"correct", FN:"FALSE NEGATIVE", FP:"FALSE POSITIVE"
 function rowsOf() { return S ? (S.session ? S.session.rows : S.recent.filter(c => c.mode === "plc")) : []; }
 function renderVal() {
   const s = S.session, rows = rowsOf();
-  $("#sess-off").style.display = s ? "none" : ""; $("#sess-on").style.display = s ? "" : "none";
+  $("#sess-off").style.display = s ? "none" : ""; $("#sess-on").style.display = s ? "" : "none"; $("#shot-bar").style.display = s ? "" : "none";
   if (s) {
+    if (document.activeElement !== $("#shot-bottle")) $("#shot-bottle").value = s.bottle || "";
     $("#sess-label").textContent = s.name + " (" + s.judged.join("+") + ")";
     $$("#sess-on button[data-def]").forEach(b => b.classList.toggle("on", b.dataset.def === s.default_truth));
     const m = s.summary;
@@ -363,7 +376,7 @@ function renderVal() {
   } else $("#sess-sum").textContent = "";
   if (followLast && rows.length && rows[0].id !== selId) select(rows[0].id, false);
   $("#val-rows").innerHTML = rows.map(r => {
-    const res = r.results || {}, st = k => res[k] ? `<span class="${esc(res[k].status)}">${esc(res[k].status)}</span> <span class="dim small">${res[k].frames ?? ""}</span>` : "";
+    const res = r.results || {}, st = k => res[k] ? `<span class="${esc(res[k].status)}">${esc(res[k].status)}</span> <span class="dim small">${r.mode === "shot" ? (res[k].frame_ms != null ? Math.round(res[k].frame_ms) + " ms" : "") : (res[k].frames ?? "")}</span>` : "";
     const truth = r.truth === "defect" ? "defective" : r.truth === "good" ? "good" : "";
     return `<tr data-id="${esc(r.id)}" class="${r.id === selId ? "sel" : ""}" style="${r.void ? "opacity:.4;text-decoration:line-through" : ""}">
       <td>${hhmmss(r.t)}</td><td><input type="text" value="${esc(r.bottle || "")}" size="4" data-bottle="${esc(r.id)}" ${s ? "" : "disabled"}></td>
@@ -380,7 +393,7 @@ function renderVal() {
   const lip = (r.results.lip || {}).status || "?", v = r.verdict;
   b.className = r.outcome === "FN" || r.outcome === "FP" ? "bad" : (r.outcome === "ERR" || v === "ERR" ? "warn" : (r.outcome ? "good" : ""));
   const head = r.outcome ? OUT[r.outcome].toUpperCase() : `System: ${v}`;
-  b.innerHTML = `${esc(head)} <small>cycle at ${hhmmss(r.t)} · system ${esc(v)} (lip ${esc(lip)}${r.results.body ? ", body " + esc(r.results.body.status) : ""})` +
+  b.innerHTML = `${esc(head)} <small>${r.mode === "shot" ? "single frame" : "cycle"} at ${hhmmss(r.t)} · system ${esc(v)} (lip ${esc(lip)}${r.results.body ? ", body " + esc(r.results.body.status) : ""})` +
     `${r.truth ? " · truth: " + (r.truth === "defect" ? "defective" : "good") : " · truth not set: press D or G"}${r.void ? " · VOID" : ""}</small>`;
 }
 function select(id, manual) {
@@ -396,6 +409,11 @@ function renderHeader() {
   const y = S.sync; $("#sync-pill").textContent = y.enabled ? `S3: ${y.uploaded} uploaded${y.pending ? ", " + y.pending + " pending" : ""}${y.last_error ? " · ERROR" : ""}` : "S3 dataset: off";
   $("#sync-pill").className = "pill " + (y.last_error ? "bad" : ""); $("#sync-pill").title = y.last_error || y.target || "";
   $("#sync-info").textContent = (y.target || "") + (y.last_error ? " — " + y.last_error : "");
+  const u = S.push || {}, pp = $("#push-pill"); pp.style.display = u.what ? "" : "none";
+  if (u.what) {
+    pp.textContent = `S3 ${u.what}: ${u.done + u.skipped}/${u.total}${u.running ? " …" : " done"}${u.failed ? " · " + u.failed + " FAILED" : ""}`;
+    pp.className = "pill " + (u.failed ? "bad" : u.running ? "" : "ok"); pp.title = (u.target || "") + (u.error ? " — " + u.error : "");
+  }
   for (const id of ["man-st", "cap-st"]) { const sel = $("#" + id); if (!sel.options.length) { sel.innerHTML = Object.keys(S.stations).map(k => `<option>${esc(k)}</option>`).join(""); sel.dispatchEvent(new Event("change")); } }
 }
 async function poll() {
@@ -418,6 +436,30 @@ async function delCycle() {
 }
 const setSel = f => { if (S && S.session && selId) api("/api/cycle/set", {id:selId, ...f}).then(poll); };
 
+// ------------------------------------------------------------------ manual validation: one frame at a time
+let shotBusy = false;
+async function shotGo() {
+  if (shotBusy || !S || !S.session) return; shotBusy = true; $("#shot-go").disabled = true; $("#shot-msg").textContent = "inspecting…";
+  let r; try { r = await api("/api/shot", {}); } catch (e) { r = {ok:false, note:String(e)}; }
+  shotBusy = false; $("#shot-go").disabled = false;
+  if (!r.ok) { $("#shot-msg").textContent = "Not run: " + (r.note || ""); return; }
+  $("#shot-msg").innerHTML = `system <b class="${esc(r.verdict)}">${esc(r.verdict)}</b> · inference of the frame: ${Math.round(r.infer_ms)} ms`;
+  followLast = true; await poll();
+}
+const setBottle = v => { $("#shot-bottle").value = v; return api("/api/session/bottle", {bottle:v}).then(poll); };
+function nextBottle() { const v = $("#shot-bottle").value.trim(), m = v.match(/^(.*?)(\d+)$/); setBottle(m ? m[1] + (parseInt(m[2], 10) + 1) : (v || "1")); }
+function acceptSel() { const r = rowsOf().find(x => x.id === selId); if (r && (r.verdict === "NOK" || r.verdict === "OK")) setSel({truth:r.verdict === "NOK" ? "defect" : "good"}); }
+$("#shot-go").onclick = shotGo; $("#shot-next").onclick = nextBottle; $("#shot-acc").onclick = acceptSel;
+$("#shot-bottle").onchange = () => setBottle($("#shot-bottle").value.trim());
+$("#shot-bottle").onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") $("#shot-bottle").blur(); };
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("button"); if (b) b.blur(); });   // space must not press the last button again
+
+// ------------------------------------------------------------------ copies to S3 on request
+const push = (kind, ref) => api("/api/push", {kind, ref}).then(r => { if (!r.ok) alert("Upload not started: " + (r.note || "")); poll(); });
+$("#cap-up").onclick = () => push("capture", "");
+$("#man-up").onclick = () => { if (vMan.id) push("manual", vMan.id); };
+$("#rep-up").onclick = () => { const n = $("#rep-name").value; if (n) push("validation", n); };
+
 // ------------------------------------------------------------------ manual inference
 $("#man-st").onchange = () => { if (S) $("#man-win").value = S.stations[$("#man-st").value].window_s; };
 let manBusy = false;
@@ -426,7 +468,7 @@ async function manualGo() {
   const st = $("#man-st").value, r = await api("/api/manual", {st, window_s:parseFloat($("#man-win").value) || null});
   manBusy = false; $("#man-go").disabled = false;
   if (!r.ok) { $("#man-msg").textContent = "Not run: " + (r.note || ""); return; }
-  $("#man-del").style.display = "";
+  $("#man-del").style.display = $("#man-up").style.display = "";
   $("#man-msg").textContent = `done in ${Math.round(r.elapsed_ms)} ms · saved in ${r.dir || "?"}`;
   await vMan.load(r.id, st);
   const fr = vMan.frames, bad = fr.filter(f => (f.defects || []).length).length;
@@ -440,7 +482,7 @@ async function manualGo() {
 $("#man-go").onclick = manualGo;
 $("#man-del").onclick = async () => {
   if (!vMan.id || !confirm("Delete all the photos of this inference?")) return;
-  await api("/api/cycle/delete", {id:vMan.id}); vMan.clear(); $("#man-rows").innerHTML = ""; $("#man-sum").textContent = "Deleted."; $("#man-msg").textContent = ""; $("#man-del").style.display = "none";
+  await api("/api/cycle/delete", {id:vMan.id}); vMan.clear(); $("#man-rows").innerHTML = ""; $("#man-sum").textContent = "Deleted."; $("#man-msg").textContent = ""; $("#man-del").style.display = $("#man-up").style.display = "none";
 };
 
 // ------------------------------------------------------------------ capture
@@ -481,6 +523,11 @@ async function loadReport(name) {
     box("Good", m.n_good, `passed ${m.TN} · rejected ${m.FP}`) +
     box("False positives", pct(m.false_reject_rate), `with 95% confidence below ${pct(m.false_reject_upper)}`) +
     box("Errors / void", `${m.ERR_defect + m.ERR_good} / ${m.void}`, `no truth: ${m.no_truth}`);
+  if (r.bottles) {
+    const q = r.bottles;
+    $("#rep-stats").innerHTML += box("Per bottle: defective", q.n_defect, `missed ${q.FN} · with 95% confidence below ${pct(q.miss_rate_upper)}`) +
+      box("Per bottle: good", q.n_good, `rejected ${q.FP} · with 95% confidence below ${pct(q.false_reject_upper)}`);
+  }
   $("#rep-text").textContent = r.text;
 }
 $("#rep-go").onclick = () => loadReport($("#rep-name").value);
@@ -495,7 +542,7 @@ $("#sync-go").onclick = () => api("/api/sync", {}).then(() => setTimeout(poll, 1
 document.addEventListener("keydown", e => {
   if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) && e.target.type !== "checkbox") return;
   const k = e.key.toLowerCase(), v = tab === "val" ? vVal : tab === "man" ? vMan : null;
-  if (k === " ") { e.preventDefault(); if (tab === "man") manualGo(); else if (tab === "cap") captureGo(); return; }
+  if (k === " ") { e.preventDefault(); if (tab === "man") manualGo(); else if (tab === "cap") captureGo(); else if (tab === "val") shotGo(); return; }
   if (v) {
     if (k === "arrowleft") { v.go(v.i - 1); e.preventDefault(); return; }
     if (k === "arrowright") { v.go(v.i + 1); e.preventDefault(); return; }
@@ -505,6 +552,8 @@ document.addEventListener("keydown", e => {
   if (tab !== "val") return;
   if (k === "d") setSel({truth:"defect"});
   else if (k === "g") setSel({truth:"good"});
+  else if (k === "a") acceptSel();
+  else if (k === "b") { if (S && S.session) nextBottle(); }
   else if (k === "delete") delCycle();
   else if (k === "x") { const r = rowsOf().find(x => x.id === selId); if (r) setSel({void:!r.void}); }
   else if (k === "arrowdown" || k === "arrowup") {

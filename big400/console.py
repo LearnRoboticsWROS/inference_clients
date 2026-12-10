@@ -61,6 +61,7 @@ class Console:
         self.session = None
         self._seq = 0
         self._snap_locks = collections.defaultdict(threading.Lock)
+        self.push_stats = {}
         self.classes = {name: self._classes(name) for name in cfg["stations"]}
         self._resume_session()
 
@@ -199,6 +200,8 @@ class Console:
         for c in report.load_session(self._session_path(name))[1]:
             self.cycle_delete(c["id"])
         os.remove(self._session_path(name))
+        if os.path.exists(self._session_path(name)[:-6] + ".report.txt"):
+            os.remove(self._session_path(name)[:-6] + ".report.txt")
         self.sync.sync_now()
 
     def manual(self, station, window_s=None):
@@ -229,6 +232,97 @@ class Console:
             out["recorded"] = os.path.exists(path)
             out["dir"] = os.path.join(self.data, res["id"], station)
         return out
+
+    # ------------------------------------------------------------------ copies to S3 on request
+    def _push_files(self, kind, ref):
+        """(local file, S3 key) pairs of what one upload button sends: <site>/capture/<day>/,
+        <site>/manual/<day>/<run>/, <site>/validation/<session>/."""
+        site, out = self.cfg["site"], []
+
+        def walk(base, prefix):
+            for d, _, names in os.walk(base):
+                for f in sorted(names):
+                    if not f.startswith("."):
+                        path = os.path.join(d, f)
+                        out.append((path, f"{prefix}/{os.path.relpath(path, base)}"))
+
+        if kind == "capture":
+            day = ref if re.match(r"^\d{8}$", ref or "") else time.strftime("%Y%m%d")
+            walk(os.path.join(self.data, "capture", day), f"{site}/capture/{day}")
+        elif kind == "manual":
+            if not REC_RE.match(ref or ""):
+                raise ValueError("bad cycle id")
+            _, day, run = ref.split("/")
+            walk(os.path.join(self.data, ref), f"{site}/manual/{day}/{run}")
+        elif kind == "validation":
+            if not NAME_RE.match(ref or "") or not os.path.exists(self._session_path(ref)):
+                raise ValueError("unknown session")
+            meta, cycles = report.load_session(self._session_path(ref))
+            rep = self._session_path(ref)[:-6] + ".report.txt"
+            with open(rep, "w") as f:
+                f.write(report.text(meta, cycles) + "\n")
+            base = f"{site}/validation/{ref}"
+            out += [(self._session_path(ref), f"{base}/session.jsonl"), (rep, f"{base}/report.txt")]
+            for e in cycles:                              # photos: wrong cycles and every single frame taken by hand
+                wrong = report.outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")
+                if (wrong or e.get("mode") == "shot") and REC_RE.match(e["id"]):
+                    _, day, run = e["id"].split("/")
+                    walk(os.path.join(self.data, e["id"]), f"{base}/cycles/{day}_{run}")
+        else:
+            raise ValueError("unknown kind of upload")
+        return out
+
+    def push(self, kind, ref):
+        files = self._push_files(kind, ref)
+        with self.lock:
+            if self.push_stats.get("running"):
+                return {"ok": False, "note": "another upload is running"}
+            if not self.sync.enabled:
+                return {"ok": False, "note": "S3 upload is disabled in the configuration"}
+            if not files:
+                return {"ok": False, "note": "nothing to upload"}
+            target = "/".join(files[0][1].split("/")[:3 if kind != "manual" else 4])
+            self.push_stats = {"running": True, "what": kind, "total": len(files), "done": 0, "skipped": 0, "failed": 0,
+                               "error": "", "target": f"s3://{self.sync.bucket}/{target}/"}
+        threading.Thread(target=self._push_run, args=(files, self.push_stats), daemon=True, name="s3-push").start()
+        return {"ok": True, "total": len(files), "target": self.push_stats["target"]}
+
+    def _push_run(self, files, st):
+        idx_path = os.path.join(self.data, ".pushed.json")
+        try:
+            with open(idx_path) as f:
+                idx = json.load(f)
+        except (OSError, ValueError):
+            idx = {}
+        try:
+            for path, key in files:
+                try:
+                    s = os.stat(path)
+                    sig = [int(s.st_mtime), s.st_size]
+                    if idx.get(key) == sig:               # already there, unchanged
+                        st["skipped"] += 1
+                        continue
+                    ctype = {".jpg": "image/jpeg", ".png": "image/png", ".json": "application/json"}.get(
+                        os.path.splitext(path)[1], "text/plain")
+                    with open(path, "rb") as f:
+                        self.sync._client().put_object(Bucket=self.sync.bucket, Key=key, Body=f.read(), ContentType=ctype)
+                    idx[key] = sig
+                    st["done"] += 1
+                except Exception as e:
+                    st["failed"] += 1
+                    st["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+                    log.warning("S3 upload of %s failed: %s", key, st["error"])
+                    if st["failed"] >= 3:                 # no network or no permission: stop, the button can be pressed again
+                        break
+        finally:
+            try:
+                with open(idx_path, "w") as f:
+                    json.dump(idx, f)
+            except OSError:
+                pass
+            st["running"] = False
+            log.info("S3 upload %s: %d sent, %d already there, %d failed -> %s", st["what"], st["done"], st["skipped"],
+                     st["failed"], st["target"])
 
     # ------------------------------------------------------------------ recorded cycles
     def cycle_detail(self, cid):
@@ -263,7 +357,7 @@ class Console:
     def _open_session(self, name):
         meta, cycles = report.load_session(self._session_path(name))
         self.session = {"name": name, "path": self._session_path(name), "judged": meta.get("judged", ["lip"]),
-                        "default_truth": meta.get("default_truth", ""),
+                        "default_truth": meta.get("default_truth", ""), "bottle": meta.get("bottle", ""),
                         "entries": collections.OrderedDict((c["id"], c) for c in cycles)}
 
     def session_start(self, name, judged, truth):
@@ -273,7 +367,7 @@ class Console:
         with self.lock:
             new = not os.path.exists(self._session_path(name))
             self.session = {"name": name, "path": self._session_path(name), "judged": judged,
-                            "default_truth": truth or "", "entries": collections.OrderedDict()}
+                            "default_truth": truth or "", "bottle": "", "entries": collections.OrderedDict()}
             if new:
                 self._event({"ev": "start", "name": name, "judged": judged, "default_truth": truth or "",
                              "stations": {s: self.cfg["stations"][s].get("detector") for s in judged},
@@ -302,17 +396,64 @@ class Console:
             self.session["default_truth"] = truth if truth in ("defect", "good") else ""
             self._event({"ev": "default", "default_truth": self.session["default_truth"]})
 
-    def _session_cycle(self, c):
-        """A PLC cycle while a session is open: one entry per bottle, updated as the stations answer."""
+    def session_bottle(self, bottle):
+        """Bottle number given to the next single frames (manual validation)."""
+        with self.lock:
+            if self.session is None:
+                raise ValueError("no session")
+            self.session["bottle"] = str(bottle or "")[:20]
+            self._event({"ev": "bottle", "bottle": self.session["bottle"]})
+
+    def shot(self):
+        """Manual validation: the bottle is placed by hand, ONE frame goes through the judged stations (the
+        same code and models as a frame of a PLC cycle) and becomes an entry of the open session."""
+        with self.lock:
+            if self.session is None:
+                raise ValueError("no session open")
+            stations = list(self.session["judged"])
+            if "shots" not in self.status.get("caps", []):
+                return {"ok": False, "note": "the vision service is not connected or is an older version: restart it (scripts/v2.sh restart)"}
+            n = self._next()
+            keys = [("result", "manual", n, st) for st in stations]
+            for k in keys:
+                self.waiters[k] = [threading.Event(), None]
+        sent = self.link.send({"type": "trigger", "cycle": n, "stations": stations, "mode": "manual", "shots": 1})
+        t_end = time.monotonic() + 5.0
+        for k in keys:
+            if sent:
+                self.waiters[k][0].wait(max(0.0, t_end - time.monotonic()))
+        with self.lock:
+            got = {k[3]: self.waiters.pop(k)[1] for k in keys}
+        if not sent or any(r is None for r in got.values()):
+            return {"ok": False, "note": "no answer from the vision service"}
+        for r in got.values():
+            if r["status"] in ("BUSY", "ERR_NOT_READY"):
+                return {"ok": False, "note": r.get("note") or r["status"], "status": r["status"]}
+        cid = next(iter(got.values()))["id"]
+        with self.lock:
+            c, e = self.cycles.get(cid), None
+            if self.session is not None and c is not None:
+                self._session_cycle(c, "shot")
+                e = self.session["entries"].get(cid)
+        if e is None:
+            return {"ok": False, "note": "the session was closed"}
+        return {"ok": True, "id": cid, "verdict": e["verdict"], "results": e["results"],
+                "infer_ms": max((r.get("frame_ms") or 0.0) for r in e["results"].values())}
+
+    def _session_cycle(self, c, mode="plc"):
+        """A PLC cycle (or a single frame taken by hand) while a session is open: one entry, updated as the
+        stations answer."""
         s = self.session
         if not any(st in c["results"] for st in s["judged"]):
             return
-        results = {st: {k: r.get(k) for k in ("status", "frames", "elapsed_ms")} for st, r in c["results"].items()}
+        results = {st: {k: r.get(k) for k in ("status", "frames", "elapsed_ms", "frame_ms")} for st, r in c["results"].items()}
         v = report.verdict(results, s["judged"])
         e = s["entries"].get(c["id"])
         if e is None:
             e = {"ev": "cycle", "id": c["id"], "t": c["t"], "cycle": c["cycle"], "results": results, "verdict": v,
                  "truth": s["default_truth"], "bottle": "", "void": False}
+            if mode == "shot":
+                e.update(mode="shot", bottle=s.get("bottle", ""))
             s["entries"][c["id"]] = e
             self._event(e)
             if REC_RE.match(c["id"]):                    # keep the frames of this cycle
@@ -357,6 +498,9 @@ class Console:
             if e is not None and self.session is not None:
                 e.setdefault("labels", {})[f"{station}:{int(i)}"] = len(entry["boxes"])
                 self._event({"ev": "label", "id": cid, "station": station, "frame": int(i), "n_boxes": len(entry["boxes"])})
+                if e.get("mode") == "shot" and cid in self.session["entries"]:
+                    e["truth"] = "defect" if entry["boxes"] else "good"
+                    self._event({"ev": "set", "id": cid, "truth": e["truth"]})
         return entry
 
     def unlabel(self, cid, station, i):
@@ -370,19 +514,20 @@ class Console:
     def _row(self, e):
         return {"id": e["id"], "t": e.get("t"), "cycle": e.get("cycle"), "results": e.get("results", {}),
                 "verdict": e.get("verdict", ""), "truth": e.get("truth", ""), "bottle": e.get("bottle", ""),
-                "void": bool(e.get("void")), "outcome": report.outcome(e.get("verdict"), e.get("truth")),
+                "void": bool(e.get("void")), "mode": e.get("mode", "plc"), "outcome": report.outcome(e.get("verdict"), e.get("truth")),
                 "labels": len(e.get("labels", {})), "recorded": os.path.isdir(os.path.join(self.data, e["id"]))}
 
     def state(self, n=60):
         with self.lock:
             s = self.session
             out = {"link": self.link.connected, "stations": self.stations_state(), "data_dir": self.data,
-                   "sync": dict(self.sync.stats, enabled=self.sync.enabled), "session": None,
+                   "sync": dict(self.sync.stats, enabled=self.sync.enabled), "push": dict(self.push_stats), "session": None,
                    "recent": [dict(c, verdict=report.verdict(c["results"], list(c["results"])))
                               for c in list(self.cycles.values())[-n:]][::-1]}
             if s is not None:
                 rows = list(s["entries"].values())
                 out["session"] = {"name": s["name"], "judged": s["judged"], "default_truth": s["default_truth"],
+                                  "bottle": s.get("bottle", ""),
                                   "count": len(rows), "summary": report.summarize(rows),
                                   "rows": [self._row(e) for e in rows[-n:]][::-1]}
             return out
@@ -396,7 +541,9 @@ class Console:
         meta, cycles = report.load_session(self._session_path(name))
         bad = [dict(e, outcome=report.outcome(e.get("verdict"), e.get("truth"))) for e in cycles
                if not e.get("void") and report.outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")]
+        bb = report.by_bottle(cycles)
         return {"name": name, "meta": meta, "summary": report.summarize(cycles), "errors": bad,
+                "bottles": report.summarize(bb) if bb else None,
                 "text": report.text(meta, cycles), "sessions": self.session_names()}
 
     def session_names(self):
@@ -487,6 +634,12 @@ class Handler(BaseHTTPRequestHandler):
             c.session_stop()
         elif u.path == "/api/session/default":
             c.session_default(b.get("truth"))
+        elif u.path == "/api/session/bottle":
+            c.session_bottle(b.get("bottle"))
+        elif u.path == "/api/push":
+            return self._send(200, c.push(b.get("kind"), b.get("ref")))
+        elif u.path == "/api/shot":
+            return self._send(200, c.shot())
         elif u.path == "/api/cycle/set":
             c.cycle_set(b["id"], b)
         elif u.path == "/api/label":
