@@ -43,7 +43,7 @@ DEFAULTS = {
     "data_dir": "~/big400_data",           # recorded cycles, captured photos, sessions, labelled dataset
     "record": {"enabled": False, "stations": ["lip"], "keep_cycles": 200, "min_free_gb": 15, "max_frames": 120, "every": {}},
     "console": {"bind_ip": "0.0.0.0", "port": 8080, "judged": ["lip"],
-                "kinds": ["crack", "too_dirty", "object_inside", "other"]},
+                "kinds": ["crack", "too_dirty", "object_inside", "other"], "label_classes": []},
     "dataset": {"upload": True, "prefix": "dataset", "upload_delay_s": 120},
     "models": {},
     "stations": {},

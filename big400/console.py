@@ -76,9 +76,11 @@ class Console:
         try:
             m = self.cfg["models"][self.cfg["stations"][station]["detector"]]
             with open(os.path.splitext(cfgmod.resolve(m["engine"]))[0] + ".json") as f:
-                return [c for c in json.load(f)["classes"] if not c.startswith("background")]
+                own = [c for c in json.load(f)["classes"] if not c.startswith("background")]
         except (OSError, KeyError, ValueError):
-            return ["crack"]
+            own = ["crack"]
+        # classes the model does not know yet can be labelled too (a new class for the next training)
+        return own + [c for c in (self.cfg["console"].get("label_classes") or []) if c not in own]
 
     # ------------------------------------------------------------------ link with the vision service
     def _next(self):

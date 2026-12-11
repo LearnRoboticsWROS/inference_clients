@@ -63,7 +63,6 @@ class Dataset:
         self.site = cfg["site"]
         self.data = cfgmod.resolve(cfg["data_dir"])
         self.root = os.path.join(self.data, "dataset")
-        self.nok_classes = {"crack"}             # operator boxes of these classes become NOK patches
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ reading recorded cycles
@@ -180,7 +179,7 @@ class Dataset:
             for c in cands:
                 cut(c["det"], "OK", f"m{c['rank']}")
             return out
-        human = [b for b in boxes if b["cls"].lower() in self.nok_classes]
+        human = list(boxes)                             # every defect the operator boxes on the lip is a NOK patch
         for k, b in enumerate(human):
             cut({"x": (b["x0"] + b["x1"]) / 2.0, "y": (b["y0"] + b["y1"]) / 2.0,
                  "width": b["x1"] - b["x0"], "height": b["y1"] - b["y0"]}, "NOK", f"h{k}")
