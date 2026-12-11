@@ -41,7 +41,7 @@ record:                           # frames of every PLC cycle on local disk (wri
 console:                          # web page: capture, manual inference, validation, labelling
   port: 8080                      # http://<jetson>:8080
   judged: [lip, body, body_cl]    # stations that decide the outcome of a bottle in a validation session
-  kinds: [crack_50, dirty_50, crack_75, dirty_75, other]   # defect types the operator can give to a bottle
+  kinds: [crack_50, dirty_50, crack_75, dirty_75, crack_body, hard_crack, other]   # defect types the operator can give to a bottle
   label_classes: [crack, too_dirty, objets_inside]  # classes offered for labelling on every camera, besides those of its model
 
 dataset:                          # labels made in the console, in Roboflow format
