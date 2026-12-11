@@ -34,12 +34,14 @@ data_dir: ~/big400_data           # recorded cycles, captured photos, validation
 
 record:                           # frames of every PLC cycle on local disk (written after the answer)
   enabled: true
-  stations: [lip]                 # about 30 MB per cycle and station
+  stations: [lip, body, body_cl]  # about 30 MB per cycle for the lip, 15 MB for each body camera
+  every: {body: 2, body_cl: 2}    # body cameras: one frame in two is kept (a frame with a defect always)
   keep_cycles: 200                # older cycles are deleted, except those of a validation session
 
 console:                          # web page: capture, manual inference, validation, labelling
   port: 8080                      # http://<jetson>:8080
-  judged: [lip]                   # stations that decide the outcome of a bottle in a validation session
+  judged: [lip, body, body_cl]    # stations that decide the outcome of a bottle in a validation session
+  kinds: [crack, too_dirty, object_inside, other]   # defect types the operator can give to a bottle
 
 dataset:                          # labels made in the console, in Roboflow format
   upload: true                    # copied to s3://<bucket>/<site>/dataset/...

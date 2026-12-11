@@ -80,6 +80,8 @@ def load_session(path):
                 meta["stopped"] = e.get("t")
             elif ev == "default":
                 meta["default_truth"] = e.get("default_truth", "")
+                if "default_kind" in e:
+                    meta["default_kind"] = e["default_kind"]
             elif ev == "bottle":
                 meta["bottle"] = e.get("bottle", "")
             elif ev == "cycle":
@@ -109,6 +111,25 @@ def by_bottle(cycles):
         vs = [e.get("verdict") for e in es if truth == "good" or e["truth"] == "defect"]
         v = "NOK" if "NOK" in vs else ("OK" if all(x == "OK" for x in vs) else "ERR")
         out.append({"id": f"{len(es)} frames", "bottle": b, "truth": truth, "verdict": v})
+    return out
+
+
+def by_kind(cycles, conf=0.95):
+    """Defective bottles by the defect type given by the operator: how many were rejected, and by which station."""
+    out = {}
+    for e in cycles:
+        if e.get("void") or e.get("truth") != "defect":
+            continue
+        k = out.setdefault(e.get("kind") or "unspecified", {"n": 0, "TP": 0, "FN": 0, "ERR": 0, "nok_by": {}})
+        k[outcome(e.get("verdict"), "defect")] += 1
+        k["n"] += 1
+        for st, r in (e.get("results") or {}).items():
+            if r.get("status") == "NOK":
+                k["nok_by"][st] = k["nok_by"].get(st, 0) + 1
+    for k in out.values():
+        n = k["TP"] + k["FN"]
+        k["miss_rate"] = k["FN"] / n if n else None
+        k["miss_rate_upper"] = upper_bound(k["FN"], n, conf)
     return out
 
 
@@ -147,6 +168,13 @@ def text(meta, cycles):
              f"good bottles rejected (false positives): {s['FP']} of {s['n_good']} = {pct(s['false_reject_rate'])}"
              f"   -> with {int(s['conf'] * 100)}% confidence below {pct(s['false_reject_upper'])}"]
     bad = [e for e in cycles if not e.get("void") and outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")]
+    kinds = by_kind(cycles)
+    if kinds and set(kinds) != {"unspecified"}:
+        lines += ["", "defective bottles by defect type  [stations that answered NOK]:"]
+        for name, k in sorted(kinds.items()):
+            by = ", ".join(f"{st} {n}" for st, n in sorted(k["nok_by"].items())) or "-"
+            lines.append(f"  {name:14s} {k['n']:4d}: missed {k['FN']}" + (f", errors {k['ERR']}" if k["ERR"] else "")
+                         + f" = {pct(k['miss_rate'])}  -> below {pct(k['miss_rate_upper'])}   [{by}]")
     shots = sum(1 for e in cycles if e.get("mode") == "shot")
     if shots:
         lines[1] += f"   of which single frames taken by hand: {shots}"
@@ -162,7 +190,8 @@ def text(meta, cycles):
                       if outcome(e["verdict"], e["truth"]) in ("FN", "FP", "ERR")]
     if bad:
         lines += ["", "cycles to look at:"]
-        lines += [f"  {outcome(e.get('verdict'), e.get('truth')):3s}  bottle {e.get('bottle') or '-':>5}  {e['id']}" for e in bad]
+        lines += [f"  {outcome(e.get('verdict'), e.get('truth')):3s}  bottle {e.get('bottle') or '-':>5}  {e['id']}  {e.get('kind') or ''}  "
+                  + " ".join(f"{st}={r.get('status')}" for st, r in (e.get("results") or {}).items()) for e in bad]
     return "\n".join(lines)
 
 

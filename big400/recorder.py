@@ -63,6 +63,7 @@ class Recorder(threading.Thread):
         self.keep_cycles = int(r["keep_cycles"])
         self.min_free = float(r["min_free_gb"]) * 1e9
         self.max_frames = int(r["max_frames"])
+        self.every = dict(r.get("every") or {})      # station -> keep one frame in N of a PLC cycle
         self._notify = notify
         self._q = queue.Queue(maxsize=8)
         self._jobs = 0

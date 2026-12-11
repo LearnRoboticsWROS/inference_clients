@@ -76,6 +76,7 @@
         Session <b id="sess-label"></b>
         &nbsp; Bottles I am passing now:
         <button class="b def" data-def="defect">Defective <span class="kbd">D</span></button>
+        <select id="sess-kind" title="Defect type of the defective bottles you are passing"></select>
         <button class="b good" data-def="good">Good <span class="kbd">G</span></button>
         <button class="b" data-def="">Ask each time</button>
         &nbsp; <button class="b" id="sess-stop">Close session</button>
@@ -93,11 +94,11 @@
   </div>
   <div id="banner">Waiting for a cycle<small>The result of the last PLC cycle appears here.</small></div>
   <div class="row">
-    <div class="panel" style="flex:0 1 560px">
+    <div class="panel" style="flex:0 1 660px">
       <div class="small dim" style="margin-bottom:6px">Selected cycle:
         <span class="kbd">D</span> is defective &nbsp; <span class="kbd">G</span> is good &nbsp; <span class="kbd">X</span> void cycle &nbsp; <span class="kbd">↑</span><span class="kbd">↓</span> move &nbsp; <span class="kbd">Del</span> delete cycle and its photos</div>
       <div class="scroll"><table>
-        <thead><tr><th>time</th><th>no.</th><th>lip</th><th>body</th><th>truth</th><th>outcome</th><th>labels</th></tr></thead>
+        <thead><tr><th>time</th><th>no.</th><th>lip</th><th>body</th><th>body_cl</th><th>truth</th><th>outcome</th><th>labels</th></tr></thead>
         <tbody id="val-rows"></tbody>
       </table></div>
     </div>
@@ -373,6 +374,9 @@ function renderVal() {
   else if (shotHint) { $("#shot-msg").textContent = SHOT_HELP; shotHint = false; }
   if (s) {
     if (document.activeElement !== $("#shot-bottle")) $("#shot-bottle").value = s.bottle || "";
+    const ks = $("#sess-kind");
+    if (!ks.options.length) ks.innerHTML = `<option value="">defect type…</option>` + (S.kinds || []).map(k => `<option>${esc(k)}</option>`).join("");
+    if (document.activeElement !== ks) ks.value = s.default_kind || "";
     $("#sess-label").textContent = s.name + " (" + s.judged.join("+") + ")";
     $$("#sess-on button[data-def]").forEach(b => b.classList.toggle("on", b.dataset.def === s.default_truth));
     const m = s.summary;
@@ -385,9 +389,9 @@ function renderVal() {
     const truth = r.truth === "defect" ? "defective" : r.truth === "good" ? "good" : "";
     return `<tr data-id="${esc(r.id)}" class="${r.id === selId ? "sel" : ""}" style="${r.void ? "opacity:.4;text-decoration:line-through" : ""}">
       <td>${hhmmss(r.t)}</td><td><input type="text" value="${esc(r.bottle || "")}" size="4" data-bottle="${esc(r.id)}" ${s ? "" : "disabled"}></td>
-      <td>${st("lip")}</td><td>${st("body")}</td><td>${truth}</td>
+      <td>${st("lip")}</td><td>${st("body")}</td><td>${st("body_cl")}</td><td>${truth}${r.kind ? ` <span class="dim small">${esc(r.kind)}</span>` : ""}</td>
       <td>${r.outcome ? `<span class="tag ${r.outcome}">${OUT[r.outcome]}</span>` : ""}</td><td>${r.labels || ""}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="dim">No cycle yet.</td></tr>`;
+  }).join("") || `<tr><td colspan="8" class="dim">No cycle yet.</td></tr>`;
   $$("#val-rows tr[data-id]").forEach(tr => tr.onclick = e => { if (e.target.tagName !== "INPUT") select(tr.dataset.id, true); });
   $$("#val-rows input[data-bottle]").forEach(inp => {
     inp.onchange = () => api("/api/cycle/set", {id:inp.dataset.bottle, bottle:inp.value}).then(poll);
@@ -398,7 +402,7 @@ function renderVal() {
   const lip = (r.results.lip || {}).status || "?", v = r.verdict;
   b.className = r.outcome === "FN" || r.outcome === "FP" ? "bad" : (r.outcome === "ERR" || v === "ERR" ? "warn" : (r.outcome ? "good" : ""));
   const head = r.outcome ? OUT[r.outcome].toUpperCase() : `System: ${v}`;
-  b.innerHTML = `${esc(head)} <small>${r.mode === "shot" ? "single frame" : "cycle"} at ${hhmmss(r.t)} · system ${esc(v)} (lip ${esc(lip)}${r.results.body ? ", body " + esc(r.results.body.status) : ""})` +
+  b.innerHTML = `${esc(head)} <small>${r.mode === "shot" ? "single frame" : "cycle"} at ${hhmmss(r.t)} · system ${esc(v)} (${esc(Object.entries(r.results).map(([k, x]) => k + " " + x.status).join(", "))})` +
     `${r.truth ? " · truth: " + (r.truth === "defect" ? "defective" : "good") : " · truth not set: press D or G"}${r.void ? " · VOID" : ""}</small>`;
 }
 function select(id, manual) {
@@ -406,7 +410,8 @@ function select(id, manual) {
   if (id === selId) return;
   selId = id; $$("#val-rows tr").forEach(tr => tr.classList.toggle("sel", tr.dataset.id === id));
   const row = rowsOf().find(r => r.id === id);
-  const tryLoad = n => vVal.load(id, "lip").then(() => { if (!vVal.frames.length && n > 0 && selId === id) setTimeout(() => tryLoad(n - 1), 700); });
+  const tryLoad = n => vVal.load(id, pref).then(() => { if (!vVal.frames.length && n > 0 && selId === id) setTimeout(() => tryLoad(n - 1), 700); });
+  const pref = row ? (Object.keys(row.results || {}).find(k => row.results[k].status === "NOK") || "lip") : "lip";
   if (row) tryLoad(8);
 }
 function renderHeader() {
@@ -435,6 +440,7 @@ $("#sess-start").onclick = async () => {
 };
 $("#sess-stop").onclick = async () => { if (confirm("Close the session? You can reopen it with the same name.")) { await api("/api/session/stop", {}); selId = null; poll(); } };
 $$("#sess-on button[data-def]").forEach(b => b.onclick = () => api("/api/session/default", {truth:b.dataset.def}).then(poll));
+$("#sess-kind").onchange = e => { e.target.blur(); api("/api/session/default", {truth:"defect", kind:e.target.value}).then(poll); };
 async function delCycle() {
   if (!selId || !confirm("Delete this cycle with its photos and labels?")) return;
   await api("/api/cycle/delete", {id:selId}); selId = null; followLast = true; vVal.clear(); poll();
@@ -554,7 +560,7 @@ document.addEventListener("keydown", e => {
     if (k === "n") { v.save(true); return; }
   }
   if (tab !== "val") return;
-  if (k === "d") setSel({truth:"defect"});
+  if (k === "d") setSel({truth:"defect", kind:$("#sess-kind").value});
   else if (k === "g") setSel({truth:"good"});
   else if (k === "a") acceptSel();
   else if (k === "b") { if (S && S.session) nextBottle(); }

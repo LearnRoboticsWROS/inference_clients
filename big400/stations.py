@@ -271,6 +271,7 @@ class Station(threading.Thread):
         early_exit = self.early_exit and not manual
         keep = [] if trig["record"] else None
         keep_max = self.recorder.max_frames if keep is not None else 0
+        every = 1 if (keep is None or manual) else max(1, int(self.recorder.every.get(self.sname, 1)))
         self.state = "RUNNING"
         deadline = t0 + window_s
         grabbed = frames = errors = 0
@@ -311,7 +312,7 @@ class Station(threading.Thread):
             self._est = 0.7 * self._est + 0.3 * dt if dt < self._est else dt
             frames += 1
             last = res
-            if keep is not None and len(keep) < keep_max:
+            if keep is not None and len(keep) < keep_max and (res["defect"] or (frames - 1) % every == 0):
                 keep.append((res["work"], dict(self._frame_summary(res), t_ms=round((t_f - t0) * 1000.0, 1),
                                                infer_ms=round(dt * 1000.0, 1))))
             if res["defect"]:
@@ -350,7 +351,7 @@ class Station(threading.Thread):
                 "rec": trig["rec"], "station": self.sname, "frames": keep, "annotate": manual,
                 "th": shown["th"] if shown else 0.0, "ok_classes": list(self.scfg.get("ok_classes", ())),
                 "meta": {"cycle": cycle, "mode": mode, "station": self.sname, "t": round(wall0, 3), "status": status,
-                         "frames_inspected": frames, "elapsed_ms": round(elapsed * 1000.0, 1), "window_s": window_s, "shots": shots,
+                         "frames_inspected": frames, "elapsed_ms": round(elapsed * 1000.0, 1), "window_s": window_s, "shots": shots, "record_every": every,
                          "camera": self.cam.info, "params": self._params()}})
         if grabbed == 0:
             self._set_state("ERROR", "no frames during the window")

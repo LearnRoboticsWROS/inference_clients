@@ -79,7 +79,7 @@ def main():
     cfg_dict = {
         "log_dir": tmp, "data_dir": os.path.join(tmp, "data"), "ipc": {"socket": os.path.join(tmp, "vision.sock")},
         "upload": {"enabled": False}, "preview": {"enabled": True, "dir": os.path.join(tmp, "shm")},
-        "record": {"enabled": True, "stations": ["lip"]}, "console": {"port": PORT, "bind_ip": "127.0.0.1"},
+        "record": {"enabled": True, "stations": ["lip", "body"], "every": {"body": 2}}, "console": {"port": PORT, "bind_ip": "127.0.0.1"},
         "orchestrator": {"cycle_timeout_s": 1.5},
         "models": {"lip_det": model("detect"), "lip_cla": model("classify"), "body": model("detect")},
         "stations": {"lip": {"type": "lip_cascade", "camera": cam, "window_s": 0.4, "detector": "lip_det", "classifier": "lip_cla"},
@@ -121,6 +121,7 @@ def main():
 
     print("3. validation session")
     http("/api/session/start", {"name": "t1", "truth": "defect"})
+    http("/api/session/default", {"truth": "defect", "kind": "crack"})
 
     def plc_cycle(n):
         plc.send({"type": "trigger", "cycle": n, "stations": ["lip", "body"]})
@@ -142,7 +143,12 @@ def main():
     s = http("/api/state")["session"]["summary"]
     check("counts", (s["TP"], s["FN"], s["FP"], s["TN"]) == (1, 1, 1, 1), str(s))
     check("frames of session cycles are kept", os.path.exists(f"{data}/{miss['id']}/.keep")
-          and os.path.exists(f"{data}/{miss['id']}/lip/cycle.json") and not os.path.isdir(f"{data}/{miss['id']}/body"))
+          and os.path.exists(f"{data}/{miss['id']}/lip/cycle.json"))
+    nb = len(glob.glob(f"{data}/{miss['id']}/body/f*.png"))
+    check("body camera: one frame in two recorded", nb == (miss["results"]["body"]["frames"] + 1) // 2, f"{nb} of {miss['results']['body']['frames']}")
+    kinds = http("/api/report")["kinds"]
+    check("report by defect type", miss["kind"] == "crack" and kinds["crack"]["n"] == 2 and kinds["crack"]["FN"] == 1
+          and kinds["crack"]["nok_by"] == {"lip": 1} and "by defect type" in http("/api/report")["text"], str(kinds))
 
     print("4. labels in Roboflow format")
     r = http("/api/label", {"id": miss["id"], "st": "lip", "i": 2, "boxes": [{"x0": 80, "y0": 80, "x1": 120, "y1": 125, "cls": "crack"}]})

@@ -62,6 +62,7 @@ class Console:
         self._seq = 0
         self._snap_locks = collections.defaultdict(threading.Lock)
         self.push_stats = {}
+        self.kinds = [str(k) for k in (cfg["console"].get("kinds") or [])]
         self.classes = {name: self._classes(name) for name in cfg["stations"]}
         self._resume_session()
 
@@ -358,6 +359,7 @@ class Console:
         meta, cycles = report.load_session(self._session_path(name))
         self.session = {"name": name, "path": self._session_path(name), "judged": meta.get("judged", ["lip"]),
                         "default_truth": meta.get("default_truth", ""), "bottle": meta.get("bottle", ""),
+                        "default_kind": meta.get("default_kind", ""),
                         "entries": collections.OrderedDict((c["id"], c) for c in cycles)}
 
     def session_start(self, name, judged, truth):
@@ -367,7 +369,8 @@ class Console:
         with self.lock:
             new = not os.path.exists(self._session_path(name))
             self.session = {"name": name, "path": self._session_path(name), "judged": judged,
-                            "default_truth": truth or "", "bottle": "", "entries": collections.OrderedDict()}
+                            "default_truth": truth or "", "bottle": "", "default_kind": "",
+                            "entries": collections.OrderedDict()}
             if new:
                 self._event({"ev": "start", "name": name, "judged": judged, "default_truth": truth or "",
                              "stations": {s: self.cfg["stations"][s].get("detector") for s in judged},
@@ -389,12 +392,16 @@ class Console:
                 pass
         self.sync.sync_now()
 
-    def session_default(self, truth):
+    def session_default(self, truth, kind=None):
+        """What the next bottles are: defective (with the defect type, if given), good, or not said."""
         with self.lock:
             if self.session is None:
                 raise ValueError("no session")
             self.session["default_truth"] = truth if truth in ("defect", "good") else ""
-            self._event({"ev": "default", "default_truth": self.session["default_truth"]})
+            if kind is not None:
+                self.session["default_kind"] = kind if kind in self.kinds else ""
+            self._event({"ev": "default", "default_truth": self.session["default_truth"],
+                         "default_kind": self.session.get("default_kind", "")})
 
     def session_bottle(self, bottle):
         """Bottle number given to the next single frames (manual validation)."""
@@ -451,7 +458,8 @@ class Console:
         e = s["entries"].get(c["id"])
         if e is None:
             e = {"ev": "cycle", "id": c["id"], "t": c["t"], "cycle": c["cycle"], "results": results, "verdict": v,
-                 "truth": s["default_truth"], "bottle": "", "void": False}
+                 "truth": s["default_truth"], "bottle": "", "void": False,
+                 "kind": s.get("default_kind", "") if s["default_truth"] == "defect" else ""}
             if mode == "shot":
                 e.update(mode="shot", bottle=s.get("bottle", ""))
             s["entries"][c["id"]] = e
@@ -475,6 +483,8 @@ class Console:
                 upd["truth"] = fields["truth"] if fields["truth"] in ("defect", "good") else ""
             if "bottle" in fields:
                 upd["bottle"] = str(fields["bottle"])[:20]
+            if "kind" in fields:
+                upd["kind"] = fields["kind"] if fields["kind"] in self.kinds else ""
             if "void" in fields:
                 upd["void"] = bool(fields["void"])
             if "note" in fields:
@@ -514,7 +524,8 @@ class Console:
     def _row(self, e):
         return {"id": e["id"], "t": e.get("t"), "cycle": e.get("cycle"), "results": e.get("results", {}),
                 "verdict": e.get("verdict", ""), "truth": e.get("truth", ""), "bottle": e.get("bottle", ""),
-                "void": bool(e.get("void")), "mode": e.get("mode", "plc"), "outcome": report.outcome(e.get("verdict"), e.get("truth")),
+                "void": bool(e.get("void")), "mode": e.get("mode", "plc"),
+                "kind": e.get("kind", "") if e.get("truth") == "defect" else "", "outcome": report.outcome(e.get("verdict"), e.get("truth")),
                 "labels": len(e.get("labels", {})), "recorded": os.path.isdir(os.path.join(self.data, e["id"]))}
 
     def state(self, n=60):
@@ -522,12 +533,13 @@ class Console:
             s = self.session
             out = {"link": self.link.connected, "stations": self.stations_state(), "data_dir": self.data,
                    "sync": dict(self.sync.stats, enabled=self.sync.enabled), "push": dict(self.push_stats), "session": None,
+                   "kinds": self.kinds,
                    "recent": [dict(c, verdict=report.verdict(c["results"], list(c["results"])))
                               for c in list(self.cycles.values())[-n:]][::-1]}
             if s is not None:
                 rows = list(s["entries"].values())
                 out["session"] = {"name": s["name"], "judged": s["judged"], "default_truth": s["default_truth"],
-                                  "bottle": s.get("bottle", ""),
+                                  "bottle": s.get("bottle", ""), "default_kind": s.get("default_kind", ""),
                                   "count": len(rows), "summary": report.summarize(rows),
                                   "rows": [self._row(e) for e in rows[-n:]][::-1]}
             return out
@@ -545,7 +557,7 @@ class Console:
                if not e.get("void") and report.outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")]
         bb = report.by_bottle(cycles)
         return {"name": name, "meta": meta, "summary": report.summarize(cycles), "errors": bad,
-                "bottles": report.summarize(bb) if bb else None,
+                "bottles": report.summarize(bb) if bb else None, "kinds": report.by_kind(cycles),
                 "text": report.text(meta, cycles), "sessions": self.session_names()}
 
     def session_names(self):
@@ -635,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/session/stop":
             c.session_stop()
         elif u.path == "/api/session/default":
-            c.session_default(b.get("truth"))
+            c.session_default(b.get("truth"), b.get("kind"))
         elif u.path == "/api/session/bottle":
             c.session_bottle(b.get("bottle"))
         elif u.path == "/api/push":
