@@ -93,8 +93,10 @@ stations:
     detector: lip_det
     classifier: lip_cla
     det_th: 0.03                      # candidates >= det_th (after the engine `confidence` above)
-    cla_nok_th: 0.50
+    cla_nok_th: 0.60
     min_defect_frames: 3              # a crack must show in at least 3 frames of the turn (provisional, tuning session)
+    capture_start_s: 0.30             # frame queue: the bottle turns from ~0.4 s to ~2.1 s after the trigger;
+    capture_stop_s: 2.25              # every camera frame of the turn is kept and inspected, also after it stopped
     top_k: 3
     patch_margin: 0.35
     patch_size: 224
@@ -104,6 +106,9 @@ stations:
     window_s: 3.5                     # one turn of the bottle takes 3.1 s
     early_exit_on_nok: false          # validation campaign: always inspect the whole turn (same verdict)
     detector: body
+    capture_start_s: 0.30
+    capture_stop_s: 2.25
+    capture_every: 2                  # one frame in two: the GPU time goes to the lip (cracks)
     threshold: 0.72
     ok_classes: [logo, logo_front]
   body_cl:
@@ -112,5 +117,8 @@ stations:
     window_s: 3.5
     early_exit_on_nok: false          # validation campaign: always inspect the whole turn (same verdict)
     detector: body_cl
+    capture_start_s: 0.30
+    capture_stop_s: 2.25
+    capture_every: 3
     threshold: 0.60
     ok_classes: [logo, logo_front]
