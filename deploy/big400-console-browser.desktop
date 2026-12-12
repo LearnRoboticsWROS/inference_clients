@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=BIG400 console
+Comment=Open the BIG400 console in the browser when the desktop starts
+Exec=/home/nvidia/big400_bottle_inspection/inference_clients/scripts/open_console.sh
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5
