@@ -1,0 +1,19 @@
+[Unit]
+Description=BIG400 console (web page: monitoring, validation sessions, labelling, dataset copy to S3)
+After=network.target
+# never give up restarting (the default stops after 5 failed starts in 10 s)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=nvidia
+WorkingDirectory=/home/nvidia/big400_bottle_inspection/inference_clients
+EnvironmentFile=/home/nvidia/big400_bottle_inspection/inference_clients/config/secrets.env
+Environment=PYTHONNOUSERSITE=1
+ExecStart=/home/nvidia/big400_bottle_inspection/inference_clients/.venv-edge/bin/python -u -m big400.console
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# BIG400 v2 stack (big400.vision + big400.orchestrator + big400.console) without systemd.
-#   scripts/v2.sh start | stop | restart | status | logs
-# For unattended production use the systemd units in deploy/ instead (auto restart, start at boot).
+# BIG400 v2 stack (big400.vision + big400.orchestrator + big400.console).
+#   scripts/v2.sh start | stop | restart | status | logs | console
+# When the services are installed with deploy/install_user.sh (start at power-on, restart on failure)
+# these commands drive the systemd user units; otherwise the three programs are started by hand here.
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.."; pwd)"
 RUN=/tmp/big400; LOGS="$HOME/big400_logs"
@@ -15,9 +16,17 @@ env_setup() {
   export PYTHONPATH="$REPO"          # do not inherit ROS / user site-packages
   export PYTHONNOUSERSITE=1
 }
-alive() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+UNITS="big400-vision big400-orchestrator big400-console"
+managed() { [ -f "$HOME/.config/systemd/user/big400-vision.service" ]; }
+alive() {
+  if managed; then systemctl --user is-active --quiet "big400-$1"; return; fi
+  [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null
+}
 
 start() {
+  if managed; then
+    systemctl --user start $UNITS && echo "services started (systemd user units)"; return
+  fi
   if pgrep -f "lip_client|body_client|body_cl_client|orchestrator_modbus" >/dev/null; then
     echo "the v1 stack is running (tmux session big400?). Stop it first: tmux kill-session -t big400"; exit 1
   fi
@@ -29,6 +38,9 @@ start() {
   done
 }
 stop() {
+  if managed; then
+    systemctl --user stop big400-console big400-orchestrator big400-vision && echo "services stopped (systemd user units)"; return
+  fi
   for svc in console orchestrator vision; do
     if alive $svc; then
       pid=$(cat "$RUN/$svc.pid"); kill "$pid" 2>/dev/null
@@ -40,7 +52,8 @@ stop() {
 }
 status() {
   for svc in vision orchestrator console; do
-    alive $svc && echo "$svc: running (pid $(cat $RUN/$svc.pid))" || echo "$svc: stopped"
+    if managed; then echo "$svc: $(systemctl --user is-active "big400-$svc") (systemd, pid $(systemctl --user show -p MainPID --value "big400-$svc"))"
+    else alive $svc && echo "$svc: running (pid $(cat $RUN/$svc.pid))" || echo "$svc: stopped"; fi
   done
   echo "--- last vision log lines"; tail -n 6 "$LOGS/vision.log" 2>/dev/null
   echo "--- last cycles"; tail -n 5 "$LOGS/orchestrator.log" 2>/dev/null | grep cycle
@@ -51,6 +64,7 @@ case "${1:-status}" in
   restart) stop; shift; start "$@";;
   status) status;;
   console)   # restart only the web console; the inspection keeps running
+    if managed; then systemctl --user restart big400-console && echo "console restarted (systemd user unit)"; exit 0; fi
     if alive console; then kill "$(cat "$RUN/console.pid")" 2>/dev/null; sleep 0.5; fi
     env_setup
     setsid nohup "$PY" -u -m big400.console >> "$LOGS/console.out" 2>&1 < /dev/null &

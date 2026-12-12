@@ -1,6 +1,8 @@
 [Unit]
 Description=BIG400 orchestrator (Modbus TCP server for the PLC)
 After=network.target
+# never give up restarting (the default stops after 5 failed starts in 10 s)
+StartLimitIntervalSec=0
 # independent from the vision service on purpose: it must keep answering the PLC
 # (heartbeat, status bits, ERROR) while the vision service restarts
 

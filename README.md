@@ -112,8 +112,10 @@ tempo, esito e frame ispezionati per stazione).
 Vista dal vivo (ultimo frame ispezionato per stazione, con box): `.venv/bin/python tools/viewer.py`.
 Il servizio non apre finestre; il viewer si può aprire e chiudere quando si vuole.
 
-Avvio automatico al boot e riavvio in caso di blocco: `sudo deploy/install_systemd.sh`
-(per tornare indietro: `sudo deploy/install_systemd.sh remove`).
+Avvio automatico all'accensione e riavvio in caso di blocco, senza sudo: `deploy/install_user.sh`
+(servizi systemd dell'utente: visione, orchestratore, console; per tornare indietro: `deploy/install_user.sh remove`).
+Dopo l'installazione `scripts/v2.sh start|stop|restart|status|console` comanda questi servizi.
+In alternativa, come servizi di sistema: `sudo deploy/install_systemd.sh` (mai tutti e due insieme).
 
 Ritorno alla v1: `scripts/v2.sh stop`, `docker start inference-server`, poi
 `scripts/run_all_inference.sh`.

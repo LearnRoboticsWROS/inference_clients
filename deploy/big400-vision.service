@@ -1,6 +1,8 @@
 [Unit]
 Description=BIG400 vision service (cameras + inference + S3 upload)
 After=network.target
+# never give up restarting (the default stops after 5 failed starts in 10 s)
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify
