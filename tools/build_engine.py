@@ -358,6 +358,15 @@ def main():
         print(f"mixed precision: {n} MatMul nodes in FP16, the rest in FP32 -> {os.path.basename(mixed_path)}")
         build_onnx = mixed_path
 
+    # the graphs rewritten above are no longer needed: give their memory back before the build,
+    # which fails with "out of memory" when this process still holds ~1 GB of them
+    import ctypes
+    import gc
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except OSError:
+        pass
     free = mem_available_mb()
     if free < 2500:
         sys.exit(f"only {free} MB of RAM available: the build needs ~3 GB. Stop the Roboflow container "
