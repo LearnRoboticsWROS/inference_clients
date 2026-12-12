@@ -60,7 +60,7 @@ models:
     backend: tensorrt
     engine: models/engines/lip_det_da2vm_35.fp16.engine    # retrained 2026-12-12 on the Nice TRAIN bottles (was _34)
     model_id: big400-lip-insp-before-cleaning-da2vm/35
-    confidence: 0.20                                        # was 0.40 with model 34
+    confidence: 0.30                                        # was 0.40 with model 34; 0.20 doubles the classifier calls and frames of the turn stay not inspected
   lip_cla:
     task: classify
     backend: tensorrt
@@ -93,8 +93,8 @@ stations:
     detector: lip_det
     classifier: lip_cla
     det_th: 0.03                      # candidates >= det_th (after the engine `confidence` above)
-    cla_nok_th: 0.60
-    min_defect_frames: 3              # a crack must show in at least 3 frames of the turn (provisional, tuning session)
+    cla_nok_th: 0.50
+    min_defect_frames: 5              # a crack must show in at least 5 of the ~48 views of the turn (session tune_b: no good bottle above 3)
     capture_start_s: 0.30             # frame queue: the bottle turns from ~0.4 s to ~2.1 s after the trigger;
     capture_stop_s: 2.25              # every camera frame of the turn is kept and inspected, also after it stopped
     top_k: 3
@@ -111,6 +111,7 @@ stations:
     capture_start_s: 0.30
     capture_stop_s: 2.25
     threshold: 0.72
+    class_thresholds: {too_dirty: 0.85}   # TRAIN sessions: 0.72 rejects 8 of 74 good bottles, 0.85 rejects 1 (dirt is judged after the wash)
     ok_classes: [logo, logo_front]
   body_cl:
     type: detect
