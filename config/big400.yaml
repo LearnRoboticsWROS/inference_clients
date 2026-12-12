@@ -60,7 +60,7 @@ models:
     backend: tensorrt
     engine: models/engines/lip_det_da2vm_35.fp16.engine    # retrained 2026-12-12 on the Nice TRAIN bottles (was _34)
     model_id: big400-lip-insp-before-cleaning-da2vm/35
-    confidence: 0.30                                        # was 0.40 with model 34
+    confidence: 0.20                                        # was 0.40 with model 34
   lip_cla:
     task: classify
     backend: tensorrt
@@ -94,7 +94,7 @@ stations:
     classifier: lip_cla
     det_th: 0.03                      # candidates >= det_th (after the engine `confidence` above)
     cla_nok_th: 0.60
-    min_defect_frames: 2              # a crack must show in at least 2 frames (tune_a + CONTROL replay: 0 of 61 good bottles reach 2)
+    min_defect_frames: 2              # a crack must show in at least 2 frames (floor 0.20: CONTROL 15/16 cracks, 5 of 61 good rejected)
     top_k: 3
     patch_margin: 0.35
     patch_size: 224
