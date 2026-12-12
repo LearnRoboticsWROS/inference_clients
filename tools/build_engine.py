@@ -70,7 +70,8 @@ def read_metadata(model_dir, model_id):
     pre = env.get("PREPROCESSING", {})
     pre = json.loads(pre) if isinstance(pre, str) else pre
     fmt = pre.get("resize", {}).get("format", "Stretch to")
-    extra = [k for k in pre if k not in ("resize", "auto-orient")]
+    # "remap" (Modify Classes) changes the labels of the dataset, not the image the model receives
+    extra = [k for k in pre if k not in ("resize", "auto-orient", "remap")]
     if extra:
         sys.exit(f"model uses preprocessing steps not implemented in the TensorRT backend: {extra}")
     cn = os.path.join(model_dir, "class_names.txt")

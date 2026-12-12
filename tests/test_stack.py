@@ -39,11 +39,14 @@ PORT = 15020
 class FakeDetector:
     def __init__(self):
         self.latency, self.preds, self.fail = 0.02, [], False
+        self.script = []                                    # answers of the next frames, before going back to preds
 
     def detect(self, img, timeout_s=None):
         time.sleep(self.latency)
         if self.fail:
             raise InferenceError("simulated inference failure")
+        if self.script:
+            return list(self.script.pop(0))
         return list(self.preds)
 
     def warmup(self):
@@ -102,6 +105,7 @@ def reset_fakes():
         f.latency, f.fail = 0.02, False
     for k in ("lip_det", "body", "body_cl"):
         FAKES[k].preds = []
+        FAKES[k].script = []
     FAKES["lip_cla"].answer = ("OK", 0.9)
 
 
@@ -118,9 +122,9 @@ def main():
         "stations": {
             "lip": {"type": "lip_cascade", "camera": cam, "window_s": WINDOW, "detector": "lip_det", "classifier": "lip_cla"},
             "body": {"type": "detect", "camera": cam, "window_s": WINDOW, "detector": "body", "threshold": 0.72,
-                     "ok_classes": ["logo", "logo_front"]},
+                     "class_thresholds": {"objets_inside": 0.5}, "ok_classes": ["logo", "logo_front"]},
             "body_cl": {"type": "detect", "camera": cam, "window_s": WINDOW, "detector": "body_cl", "threshold": 0.6,
-                        "ok_classes": ["logo", "logo_front"]},
+                        "min_defect_frames": 2, "ok_classes": ["logo", "logo_front"]},
         },
     }
     path = os.path.join(tmp, "cfg.yaml")
@@ -170,6 +174,16 @@ def main():
     FAKES["body"].preds = [dict(DEFECT, confidence=0.5)]
     r, _ = cycle(cli)
     check("defect below threshold is not a defect", r[P.HR_BODY] == 1)
+    FAKES["body"].preds = [dict(DEFECT, confidence=0.55, **{"class": "objets_inside"})]
+    r, _ = cycle(cli)
+    check("class with its own lower threshold is a defect", r[P.HR_BODY] == 2)
+    FAKES["body"].preds = []
+    FAKES["body_cl"].script = [[DEFECT]]
+    r, _ = cycle(cli)
+    check("defect in one frame only, station asks for two -> OK", r[P.HR_BODY_CL] == 1, str(r[:9]))
+    FAKES["body_cl"].script = [[DEFECT], [], [DEFECT]]
+    r, _ = cycle(cli)
+    check("defect in two frames of the turn -> NOK", r[P.HR_BODY_CL] == 2, str(r[:9]))
     FAKES["body"].preds = [DEFECT]
     FAKES["body_cl"].preds = [DEFECT]
     FAKES["lip_det"].preds = [CRACK]

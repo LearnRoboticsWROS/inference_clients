@@ -5,6 +5,7 @@ on the best candidates, so that one can see what the models would answer with ot
 (or what new models answer on bottles they have never been trained on).
 
     python tools/replay_lip.py SESSION [--kind crack] [--missed] [--floor 0.05] [--top-k 3] [--out FILE]
+                               [--det-engine FILE] [--cla-engine FILE]      new models, before putting them in production
 
 One heavy job at a time on the Jetson: stop the Roboflow container first, cap with systemd-run.
 """
@@ -34,12 +35,18 @@ def main():
     ap.add_argument("--floor", type=float, default=0.05, help="detector confidence floor")
     ap.add_argument("--top-k", type=int, default=0, help="candidates per frame sent to the classifier (0 = as configured)")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--det-engine", default="", help="detector engine to try instead of the configured one")
+    ap.add_argument("--cla-engine", default="", help="classifier engine to try instead of the configured one")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
 
     cfg = config.load()
     s = cfg["stations"]["lip"]
     cfg["models"][s["detector"]]["confidence"] = a.floor
+    if a.det_engine:
+        cfg["models"][s["detector"]]["engine"] = a.det_engine
+    if a.cla_engine:
+        cfg["models"][s["classifier"]]["engine"] = a.cla_engine
     det = build(s["detector"], cfg)
     cla = build(s["classifier"], cfg)
     det.warmup()
@@ -88,7 +95,8 @@ def main():
     print("%d cycles in %.0f s" % (len(out), time.monotonic() - t0))
     if a.out:
         with open(a.out, "w") as f:
-            json.dump({"session": a.session, "floor": a.floor, "top_k": top_k, "cycles": out}, f)
+            json.dump({"session": a.session, "floor": a.floor, "top_k": top_k, "det_engine": a.det_engine, "cla_engine": a.cla_engine,
+                   "cycles": out}, f)
 
 
 if __name__ == "__main__":

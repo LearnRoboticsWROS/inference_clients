@@ -54,6 +54,7 @@ STATION_DEFAULTS = {
     "window_s": 3.0,
     "min_frames": 1,
     "early_exit_on_nok": True,
+    "min_defect_frames": 1,
     "infer_max_w": 1280,
     "roi": None,
     "save_on_defect": True,

@@ -98,6 +98,8 @@ class Station(threading.Thread):
         self.window_s = float(self.scfg["window_s"])
         self.min_frames = int(self.scfg["min_frames"])
         self.early_exit = bool(self.scfg["early_exit_on_nok"])
+        # a bottle is NOK only when the defect shows in at least this many frames of the turn (1 = any frame)
+        self.min_defect_frames = max(1, int(self.scfg.get("min_defect_frames") or 1))
         self.max_w = int(self.scfg["infer_max_w"])
         self.roi = self.scfg.get("roi")
         self.cam = make_camera(self.scfg["camera"])
@@ -274,7 +276,8 @@ class Station(threading.Thread):
         every = 1 if (keep is None or manual) else max(1, int(self.recorder.every.get(self.sname, 1)))
         self.state = "RUNNING"
         deadline = t0 + window_s
-        grabbed = frames = errors = 0
+        grabbed = frames = errors = n_defect = 0
+        need = 1 if (manual or shots) else self.min_defect_frames      # a single frame taken by hand decides alone
         found = None
         last = None
         err_note = ""
@@ -316,12 +319,15 @@ class Station(threading.Thread):
                 keep.append((res["work"], dict(self._frame_summary(res), t_ms=round((t_f - t0) * 1000.0, 1),
                                                infer_ms=round(dt * 1000.0, 1))))
             if res["defect"]:
+                n_defect += 1
                 found = found or res
-                if early_exit:
+                if early_exit and n_defect >= need:
                     break
             if shots and frames >= shots:
                 break
         elapsed = time.monotonic() - t0
+        if n_defect < need:
+            found = None                           # seen in too few frames: not a defect of the bottle
 
         if found is not None:
             status = P.S_NOK
@@ -414,7 +420,8 @@ class DetectStation(Station):
 
     def _params(self):
         return {"type": "detect", "detector": self.cfg["models"][self.scfg["detector"]].get("model_id", self.scfg["detector"]),
-                "threshold": self.th, "class_thresholds": dict(self.class_th), "ok_classes": sorted(self.ok_classes)}
+                "threshold": self.th, "class_thresholds": dict(self.class_th), "ok_classes": sorted(self.ok_classes),
+                "min_defect_frames": self.min_defect_frames}
 
     def _hud_models(self):
         return [f"model={self.scfg['detector']}  TH={self.th:.2f}"]
@@ -482,7 +489,8 @@ class LipCascadeStation(Station):
         return {"type": "lip_cascade", "detector": m[self.scfg["detector"]].get("model_id", self.scfg["detector"]),
                 "classifier": m[self.scfg["classifier"]].get("model_id", self.scfg["classifier"]),
                 "engine_confidence": m[self.scfg["detector"]].get("confidence"), "det_th": self.det_th,
-                "cla_nok_th": self.cla_nok_th, "top_k": self.top_k, "patch_margin": self.margin,
+                "cla_nok_th": self.cla_nok_th, "top_k": self.top_k, "min_defect_frames": self.min_defect_frames,
+                "patch_margin": self.margin,
                 "patch_size": self.patch_size, "roi": self.roi, "infer_max_w": self.max_w}
 
     def _hud_models(self):
