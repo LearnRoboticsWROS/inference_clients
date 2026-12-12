@@ -60,7 +60,7 @@ models:
     backend: tensorrt
     engine: models/engines/lip_det_da2vm_35.fp16.engine    # retrained 2026-12-12 on the Nice TRAIN bottles (was _34)
     model_id: big400-lip-insp-before-cleaning-da2vm/35
-    confidence: 0.30                                        # was 0.40 with model 34; 0.20 doubles the classifier calls and frames of the turn stay not inspected
+    confidence: 0.30                                        # was 0.40 with model 34
   lip_cla:
     task: classify
     backend: tensorrt
@@ -93,35 +93,25 @@ stations:
     detector: lip_det
     classifier: lip_cla
     det_th: 0.03                      # candidates >= det_th (after the engine `confidence` above)
-    cla_nok_th: 0.50
-    min_defect_frames: 5              # a crack must show in at least 5 of the ~48 views of the turn (session tune_b: no good bottle above 3)
-    capture_start_s: 0.30             # frame queue: the bottle turns from ~0.4 s to ~2.1 s after the trigger;
-    capture_stop_s: 2.25              # every camera frame of the turn is kept and inspected, also after it stopped
+    cla_nok_th: 0.60
+    min_defect_frames: 2              # a crack must show in at least 2 frames (tune_a + CONTROL replay: 0 of 61 good bottles reach 2)
     top_k: 3
     patch_margin: 0.35
     patch_size: 224
   body:
     type: detect
-    # fps 12 (was 25): lip and body cameras share the USB link; the body station inspects ~12 frames/s anyway,
-    # so the rest of the bandwidth goes to the lip camera (more views of the turn for the cracks)
-    camera: {serial: DA7572735, fps: 12.0, exposure_us: 10000, gain: 0}     # "Body Camera"
+    camera: {serial: DA7572735, fps: 25.0, exposure_us: 10000, gain: 0}     # "Body Camera"
     window_s: 3.5                     # one turn of the bottle takes 3.1 s
     early_exit_on_nok: false          # validation campaign: always inspect the whole turn (same verdict)
     detector: body
-    capture_start_s: 0.30
-    capture_stop_s: 2.25
     threshold: 0.72
     class_thresholds: {too_dirty: 0.85}   # TRAIN sessions: 0.72 rejects 8 of 74 good bottles, 0.85 rejects 1 (dirt is judged after the wash)
     ok_classes: [logo, logo_front]
   body_cl:
     type: detect
-    # fps 5 (was 25): the three cameras share one USB link and this one sees nothing useful yet;
-    # its bandwidth goes to the lip and body cameras, which get more views of the turn
-    camera: {serial: DA7572725, fps: 5.0, exposure_us: 8000, gain: 0}       # "Body Camera-CL"
+    camera: {serial: DA7572725, fps: 25.0, exposure_us: 8000, gain: 0}      # "Body Camera-CL"
     window_s: 3.5
     early_exit_on_nok: false          # validation campaign: always inspect the whole turn (same verdict)
     detector: body_cl
-    capture_start_s: 0.30
-    capture_stop_s: 2.25
     threshold: 0.60
     ok_classes: [logo, logo_front]
