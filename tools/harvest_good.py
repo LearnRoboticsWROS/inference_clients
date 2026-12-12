@@ -43,12 +43,23 @@ def main():
     ap.add_argument("--patches", type=int, default=6, help="OK patches per bottle")
     ap.add_argument("--nulls", type=int, default=2, help="null images per bottle, besides the production candidates")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--det-engine", default="", help="detector engine to use instead of the configured one (a new model)")
+    ap.add_argument("--cla-engine", default="", help="classifier engine to use instead of the configured one")
+    ap.add_argument("--tag", default="g", help="letter in the patch file names (one per detector the patches come from)")
+    ap.add_argument("--min-det", type=float, default=0.0, help="keep only candidates the detector scores at least this")
+    ap.add_argument("--patches-only", action="store_true", help="no null images: only patches for the classifier")
+    ap.add_argument("--labeled", action="store_true",
+                    help="also: on the frames the operator boxed, the detector candidates on a boxed defect become NOK patches")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
     cfg = config.load()
     s = cfg["stations"]["lip"]
     cfg["models"][s["detector"]]["confidence"] = a.floor
+    if a.det_engine:
+        cfg["models"][s["detector"]]["engine"] = a.det_engine
+    if a.cla_engine:
+        cfg["models"][s["classifier"]]["engine"] = a.cla_engine
     det = build(s["detector"], cfg)
     cla = build(s["classifier"], cfg)
     det.warmup()
@@ -57,9 +68,10 @@ def main():
     margin, size = float(s.get("patch_margin", 0.35)), int(s.get("patch_size", 224))
     ds = Dataset(cfg)
 
-    todo = []
+    todo, recs = [], {}
     for name in a.sessions:
         _, cycles = load_session(os.path.join(ds.data, "sessions", name + ".jsonl"))
+        recs.update({c["id"]: name for c in cycles if not c.get("void") and not c.get("deleted") and c.get("truth") == "defect"})
         todo += [(name, c) for c in cycles if not c.get("void") and not c.get("deleted") and c.get("truth") == "good"]
     if a.limit:
         todo = todo[:a.limit]
@@ -89,7 +101,8 @@ def main():
                 if patch.size == 0:
                     continue
                 label, conf = cla.classify(cv2.resize(patch, (size, size), interpolation=cv2.INTER_AREA), timeout_s=10.0)
-                cands.append((i, d, conf if label == "NOK" else 1.0 - conf))
+                if d["confidence"] >= a.min_det:
+                    cands.append((i, d, conf if label == "NOK" else 1.0 - conf))
 
         rnd = random.Random(rec)
         hard = sorted(cands, key=lambda x: -x[2])
@@ -117,6 +130,8 @@ def main():
                 nulls.append(x[0])
         if not nulls and pick:
             nulls = [pick[len(pick) // 2]]
+        if a.patches_only:
+            nulls = []
 
         if not a.dry_run:
             for i in nulls:
@@ -129,7 +144,7 @@ def main():
                 if patch.size == 0:
                     continue
                 fn = frame_name(ds.site, "lip", rec, i)
-                rel = f"lip_cla/OK/{fn}_g{k}.png"
+                rel = f"lip_cla/OK/{fn}_{a.tag}{k}.png"
                 os.makedirs(os.path.dirname(os.path.join(ds.root, rel)), exist_ok=True)
                 cv2.imwrite(os.path.join(ds.root, rel), cv2.resize(patch, (size, size), interpolation=cv2.INTER_AREA))
                 with open(os.path.join(ds.root, "harvest.jsonl"), "a") as f:
@@ -141,6 +156,35 @@ def main():
         print("%-14s %-4s frames %2d cands %3d | max det %.2f max nok %.2f | patches %d nulls %d" % (
             name, c.get("bottle") or "", len(pick), len(cands), max((x[1]["confidence"] for x in cands), default=0),
             max((x[2] for x in cands), default=0), len(chosen), len(nulls)), flush=True)
+    n_nok = 0
+    if a.labeled:                                             # the defects as this detector frames them
+        last = {}
+        with open(os.path.join(ds.root, "labels.jsonl")) as f:
+            for line in f:
+                e = json.loads(line)
+                last[e["name"]] = e
+        for e in last.values():
+            if e.get("removed") or e["station"] != "lip" or not e.get("boxes") or e["rec"] not in recs:
+                continue
+            img = cv2.imread(ds.frame_path(e["rec"], "lip", e["frame"]))
+            if img is None:
+                continue
+            for k, d in enumerate(det.detect(img, timeout_s=10.0)[:top_k]):
+                if not any(_iou(box_of(d), (b["x0"], b["y0"], b["x1"], b["y1"])) >= 0.3 for b in e["boxes"]):
+                    continue
+                work = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                patch, _ = crop_patch_with_margin(work, d, margin)
+                if patch.size == 0:
+                    continue
+                rel = f"lip_cla/NOK/{e['name']}_{a.tag}{k}.png"
+                n_nok += 1
+                if not a.dry_run:
+                    cv2.imwrite(os.path.join(ds.root, rel), cv2.resize(patch, (size, size), interpolation=cv2.INTER_AREA))
+                    with open(os.path.join(ds.root, "harvest.jsonl"), "a") as f:
+                        f.write(json.dumps({"t": round(time.time(), 1), "file": rel, "rec": e["rec"], "frame": e["frame"],
+                                            "session": recs[e["rec"]], "det": round(d["confidence"], 3), "class": d["class"],
+                                            "label": "NOK", "floor": a.floor}) + "\n")
+        print("%d NOK patches from the detector candidates on boxed defects" % n_nok)
     print("%d good bottles, %d OK patches, %d null images in %.0f s%s" % (
         len(todo), n_patch, n_null, time.monotonic() - t0, " (dry run)" if a.dry_run else ""))
 
