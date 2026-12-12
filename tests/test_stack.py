@@ -122,7 +122,8 @@ def main():
         "stations": {
             "lip": {"type": "lip_cascade", "camera": cam, "window_s": WINDOW, "detector": "lip_det", "classifier": "lip_cla"},
             "body": {"type": "detect", "camera": cam, "window_s": WINDOW, "detector": "body", "threshold": 0.72,
-                     "class_thresholds": {"objets_inside": 0.5}, "ok_classes": ["logo", "logo_front"]},
+                     "class_thresholds": {"objets_inside": 0.5}, "ok_classes": ["logo", "logo_front"],
+                     "capture_start_s": 0.05, "capture_stop_s": WINDOW * 0.6},     # this station uses the frame queue
             "body_cl": {"type": "detect", "camera": cam, "window_s": WINDOW, "detector": "body_cl", "threshold": 0.6,
                         "min_defect_frames": 2, "ok_classes": ["logo", "logo_front"]},
         },

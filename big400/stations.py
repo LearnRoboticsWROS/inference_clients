@@ -100,6 +100,11 @@ class Station(threading.Thread):
         self.early_exit = bool(self.scfg["early_exit_on_nok"])
         # a bottle is NOK only when the defect shows in at least this many frames of the turn (1 = any frame)
         self.min_defect_frames = max(1, int(self.scfg.get("min_defect_frames") or 1))
+        # frame queue: while the bottle turns (capture_start_s..capture_stop_s after the trigger) every camera frame
+        # is kept and inspected in order, also after the bottle has stopped; 0/0 = inspect the newest frame only
+        self.cap_start_s = float(self.scfg.get("capture_start_s") or 0.0)
+        self.cap_stop_s = float(self.scfg.get("capture_stop_s") or 0.0)
+        self.cap_max = max(1, int(self.scfg.get("capture_max_frames") or 60))
         self.max_w = int(self.scfg["infer_max_w"])
         self.roi = self.scfg.get("roi")
         self.cam = make_camera(self.scfg["camera"])
@@ -282,9 +287,41 @@ class Station(threading.Thread):
         last = None
         err_note = ""
         frame_ms = []
+        buffered = not manual and not shots and self.cap_stop_s > self.cap_start_s
+        queue, cap_stop, cap_done = collections.deque(), threading.Event(), threading.Event()
+        captured = [0, 0]                           # frames kept, frames lost because the queue was full
+
+        def capture():
+            """Camera thread of this cycle: every frame exposed while the bottle turns goes to the queue."""
+            t_stop = min(t0 + self.cap_stop_s, deadline)
+            try:
+                while not cap_stop.is_set() and time.monotonic() < t_stop:
+                    fr_ = self.cam.grab(min(200.0, max(1.0, (t_stop - time.monotonic()) * 1000.0)))
+                    if fr_ is None:
+                        continue
+                    t_arr = time.monotonic()
+                    rel = (fr_[1] - wall0) if (fr_[1] and abs(fr_[1] - wall0) < 30.0) else (t_arr - t0)
+                    if rel < self.cap_start_s:
+                        continue
+                    if rel > self.cap_stop_s:
+                        break
+                    if len(queue) >= self.cap_max:
+                        captured[1] += 1
+                        continue
+                    queue.append((self._work(fr_[0]), t0 + rel))
+                    captured[0] += 1
+            finally:
+                cap_done.set()
+
+        cap_thread = threading.Thread(target=capture, name=f"{self.sname}-capture", daemon=True) if buffered else None
+        if cap_thread:
+            cap_thread.start()
         while True:
             now = time.monotonic()
             if self._trig_evt.is_set():           # a newer trigger arrived: this cycle is obsolete
+                cap_stop.set()
+                if cap_thread:
+                    cap_thread.join(0.5)
                 log.warning("[%s] cycle %s superseded by a new trigger", self.sname, cycle)
                 if manual:
                     self.on_result({"type": "result", "cycle": cycle, "station": self.sname, "status": P.S_BUSY,
@@ -294,16 +331,27 @@ class Station(threading.Thread):
                 return
             if now + self._est * self.SAFETY > deadline:
                 break
-            fr = self.cam.grab(min(200.0, max(1.0, (deadline - now) * 1000.0)))
-            if fr is None:
-                continue
-            img, ts = fr
-            if ts and abs(ts - wall0) < 30.0 and ts < wall0 - 0.002:
-                continue                           # exposed before the trigger: not this bottle
+            if buffered:
+                if queue:
+                    work_q, t_shot = queue.popleft()
+                elif cap_done.is_set():
+                    break                          # every frame of the turn has been inspected: answer now
+                else:
+                    time.sleep(0.002)
+                    continue
+            else:
+                fr = self.cam.grab(min(200.0, max(1.0, (deadline - now) * 1000.0)))
+                if fr is None:
+                    continue
+                img, ts = fr
+                if ts and abs(ts - wall0) < 30.0 and ts < wall0 - 0.002:
+                    continue                       # exposed before the trigger: not this bottle
             grabbed += 1
             t_f = time.monotonic()
+            if not buffered:
+                t_shot = t_f
             try:
-                res = self.inspect(img, deadline)
+                res = self.inspect_work(work_q, deadline) if buffered else self.inspect(img, deadline)
             except _Incomplete:
                 break
             except InferenceError as e:
@@ -316,7 +364,7 @@ class Station(threading.Thread):
             frames += 1
             last = res
             if keep is not None and len(keep) < keep_max and (res["defect"] or (frames - 1) % every == 0):
-                keep.append((res["work"], dict(self._frame_summary(res), t_ms=round((t_f - t0) * 1000.0, 1),
+                keep.append((res["work"], dict(self._frame_summary(res), t_ms=round((t_shot - t0) * 1000.0, 1),
                                                infer_ms=round(dt * 1000.0, 1))))
             if res["defect"]:
                 n_defect += 1
@@ -326,6 +374,10 @@ class Station(threading.Thread):
             if shots and frames >= shots:
                 break
         elapsed = time.monotonic() - t0
+        cap_stop.set()
+        if cap_thread:
+            cap_thread.join(0.5)                   # the camera is read by one thread at a time
+        not_inspected = len(queue) + captured[1]    # frames of the turn that did not fit in the window
         if n_defect < need:
             found = None                           # seen in too few frames: not a defect of the bottle
 
@@ -341,8 +393,9 @@ class Station(threading.Thread):
         avg = sum(frame_ms) / len(frame_ms) if frame_ms else 0.0
         self._report(cycle, status, frames, elapsed, note,
                      {"grabbed": grabbed, "infer_errors": errors, "frame_ms": round(avg, 1), "mode": mode, "rec": trig["rec"]})
-        log.info("[%s] cycle %s -> %s in %.0f ms: %d frames inspected (%.0f ms/frame), %d inference errors%s",
-                 self.sname, cycle, status, elapsed * 1000, frames, avg, errors, f" [{note}]" if note else "")
+        log.info("[%s] cycle %s -> %s in %.0f ms: %d frames inspected (%.0f ms/frame), %d inference errors%s%s",
+                 self.sname, cycle, status, elapsed * 1000, frames, avg, errors, f" [{note}]" if note else "",
+                 f", queue: {captured[0]} frames of the turn, {not_inspected} not inspected" if buffered else "")
 
         # after the answer: images for S3 / preview (handed to the uploader thread)
         shown = found or last
@@ -358,6 +411,8 @@ class Station(threading.Thread):
                 "th": shown["th"] if shown else 0.0, "ok_classes": list(self.scfg.get("ok_classes", ())),
                 "meta": {"cycle": cycle, "mode": mode, "station": self.sname, "t": round(wall0, 3), "status": status,
                          "frames_inspected": frames, "elapsed_ms": round(elapsed * 1000.0, 1), "window_s": window_s, "shots": shots, "record_every": every,
+                         "capture": {"start_s": self.cap_start_s, "stop_s": self.cap_stop_s, "frames": captured[0],
+                                     "not_inspected": not_inspected} if buffered else None,
                          "camera": self.cam.info, "params": self._params()}})
         if grabbed == 0:
             self._set_state("ERROR", "no frames during the window")
@@ -372,6 +427,10 @@ class Station(threading.Thread):
 
     # ------------------------------------------------------------------ to implement
     def inspect(self, img, deadline):
+        return self.inspect_work(self._work(img), deadline)
+
+    def inspect_work(self, work, deadline):
+        """Verdict on one image already cropped for the models (see _work)."""
         raise NotImplementedError
 
     def _hud_models(self):
@@ -408,8 +467,7 @@ class DetectStation(Station):
         cls = str(p["class"]).strip().lower()
         return cls not in self.ok_classes and p["confidence"] >= self.class_th.get(cls, self.th)
 
-    def inspect(self, img, deadline):
-        work = self._work(img)
+    def inspect_work(self, work, deadline):
         preds = self.detector.detect(work, timeout_s=deadline - time.monotonic() + 0.2)
         return {"defect": any(self._is_defect(p) for p in preds), "work": work, "preds": preds, "th": self.th}
 
@@ -456,8 +514,7 @@ class LipCascadeStation(Station):
         self.classifier.classify(np.zeros((self.patch_size, self.patch_size), np.uint8), timeout_s=60.0)
         self._est_cla = time.monotonic() - t
 
-    def inspect(self, img, deadline):
-        work = self._work(img)
+    def inspect_work(self, work, deadline):
         preds = self.detector.detect(work, timeout_s=deadline - time.monotonic() + 0.2)
         cands = [p for p in preds if p["confidence"] >= self.det_th][:self.top_k]
         nok, seen = [], []
