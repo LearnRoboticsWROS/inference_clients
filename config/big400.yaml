@@ -102,13 +102,14 @@ stations:
     patch_size: 224
   body:
     type: detect
-    camera: {serial: DA7572735, fps: 25.0, exposure_us: 10000, gain: 0}     # "Body Camera"
+    # fps 12 (was 25): lip and body cameras share the USB link; the body station inspects ~12 frames/s anyway,
+    # so the rest of the bandwidth goes to the lip camera (more views of the turn for the cracks)
+    camera: {serial: DA7572735, fps: 12.0, exposure_us: 10000, gain: 0}     # "Body Camera"
     window_s: 3.5                     # one turn of the bottle takes 3.1 s
     early_exit_on_nok: false          # validation campaign: always inspect the whole turn (same verdict)
     detector: body
     capture_start_s: 0.30
     capture_stop_s: 2.25
-    capture_every: 2                  # one frame in two: the GPU time goes to the lip (cracks)
     threshold: 0.72
     ok_classes: [logo, logo_front]
   body_cl:
