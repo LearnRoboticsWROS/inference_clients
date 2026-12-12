@@ -58,14 +58,14 @@ models:
   lip_det:
     task: detect
     backend: tensorrt
-    engine: models/engines/lip_det_da2vm_34.fp16.engine
-    model_id: big400-lip-insp-before-cleaning-da2vm/34
-    confidence: 0.40
+    engine: models/engines/lip_det_da2vm_35.fp16.engine    # retrained 2026-12-12 on the Nice TRAIN bottles (was _34)
+    model_id: big400-lip-insp-before-cleaning-da2vm/35
+    confidence: 0.20                                        # was 0.40 with model 34
   lip_cla:
     task: classify
     backend: tensorrt
-    engine: models/engines/lip_cla_patch_1.mixed.engine   # ViT: plain FP16 changes its answers, see README
-    model_id: lip-crack-patch/1
+    engine: models/engines/lip_cla_patch_3.mixed.engine   # ViT: plain FP16 changes its answers, see README (was _1)
+    model_id: lip-crack-patch/3
   body:
     task: detect
     backend: tensorrt
@@ -94,6 +94,7 @@ stations:
     classifier: lip_cla
     det_th: 0.03                      # candidates >= det_th (after the engine `confidence` above)
     cla_nok_th: 0.50
+    min_defect_frames: 3              # a crack must show in at least 3 frames of the turn (provisional, tuning session)
     top_k: 3
     patch_margin: 0.35
     patch_size: 224

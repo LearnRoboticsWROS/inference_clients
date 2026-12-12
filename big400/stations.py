@@ -105,6 +105,7 @@ class Station(threading.Thread):
         self.cap_start_s = float(self.scfg.get("capture_start_s") or 0.0)
         self.cap_stop_s = float(self.scfg.get("capture_stop_s") or 0.0)
         self.cap_max = max(1, int(self.scfg.get("capture_max_frames") or 60))
+        self.cap_every = max(1, int(self.scfg.get("capture_every") or 1))    # keep one camera frame in N (GPU budget)
         self.max_w = int(self.scfg["infer_max_w"])
         self.roi = self.scfg.get("roi")
         self.cam = make_camera(self.scfg["camera"])
@@ -290,6 +291,7 @@ class Station(threading.Thread):
         buffered = not manual and not shots and self.cap_stop_s > self.cap_start_s
         queue, cap_stop, cap_done = collections.deque(), threading.Event(), threading.Event()
         captured = [0, 0]                           # frames kept, frames lost because the queue was full
+        seen = [0]
 
         def capture():
             """Camera thread of this cycle: every frame exposed while the bottle turns goes to the queue."""
@@ -305,6 +307,9 @@ class Station(threading.Thread):
                         continue
                     if rel > self.cap_stop_s:
                         break
+                    seen[0] += 1
+                    if (seen[0] - 1) % self.cap_every:
+                        continue
                     if len(queue) >= self.cap_max:
                         captured[1] += 1
                         continue
@@ -411,7 +416,7 @@ class Station(threading.Thread):
                 "th": shown["th"] if shown else 0.0, "ok_classes": list(self.scfg.get("ok_classes", ())),
                 "meta": {"cycle": cycle, "mode": mode, "station": self.sname, "t": round(wall0, 3), "status": status,
                          "frames_inspected": frames, "elapsed_ms": round(elapsed * 1000.0, 1), "window_s": window_s, "shots": shots, "record_every": every,
-                         "capture": {"start_s": self.cap_start_s, "stop_s": self.cap_stop_s, "frames": captured[0],
+                         "capture": {"start_s": self.cap_start_s, "stop_s": self.cap_stop_s, "every": self.cap_every, "frames": captured[0],
                                      "not_inspected": not_inspected} if buffered else None,
                          "camera": self.cam.info, "params": self._params()}})
         if grabbed == 0:

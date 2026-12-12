@@ -58,6 +58,7 @@ STATION_DEFAULTS = {
     "capture_start_s": 0.0,
     "capture_stop_s": 0.0,
     "capture_max_frames": 60,
+    "capture_every": 1,
     "infer_max_w": 1280,
     "roi": None,
     "save_on_defect": True,
