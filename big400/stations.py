@@ -395,9 +395,12 @@ class DetectStation(Station):
         super().__init__(*a, **k)
         self.th = float(self.scfg["threshold"])
         self.ok_classes = {c.strip().lower() for c in self.scfg.get("ok_classes", [])}
+        # threshold of one class when it differs from `threshold` (e.g. dirt the washer removes: high; objects: strict)
+        self.class_th = {str(c).strip().lower(): float(v) for c, v in (self.scfg.get("class_thresholds") or {}).items()}
 
     def _is_defect(self, p):
-        return p["confidence"] >= self.th and str(p["class"]).strip().lower() not in self.ok_classes
+        cls = str(p["class"]).strip().lower()
+        return cls not in self.ok_classes and p["confidence"] >= self.class_th.get(cls, self.th)
 
     def inspect(self, img, deadline):
         work = self._work(img)
@@ -411,7 +414,7 @@ class DetectStation(Station):
 
     def _params(self):
         return {"type": "detect", "detector": self.cfg["models"][self.scfg["detector"]].get("model_id", self.scfg["detector"]),
-                "threshold": self.th, "ok_classes": sorted(self.ok_classes)}
+                "threshold": self.th, "class_thresholds": dict(self.class_th), "ok_classes": sorted(self.ok_classes)}
 
     def _hud_models(self):
         return [f"model={self.scfg['detector']}  TH={self.th:.2f}"]

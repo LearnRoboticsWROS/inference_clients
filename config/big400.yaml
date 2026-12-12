@@ -44,6 +44,7 @@ console:                          # web page: capture, manual inference, validat
   kinds: [crack_50, dirty_50, crack_75, dirty_75, crack_body, hard_crack, other]   # defect types the operator can give to a bottle
   label_classes: [crack, too_dirty, objets_inside]  # classes offered for labelling on every camera, besides those of its model
   rows: 200                       # rows of the open session listed in the page (most recent first)
+  kind_stations: {crack_50: [lip], crack_75: [lip], hard_crack: [lip]}   # these defects count as caught only when these stations say NOK
 
 dataset:                          # labels made in the console, in Roboflow format
   upload: true                    # copied to s3://<bucket>/<site>/dataset/...

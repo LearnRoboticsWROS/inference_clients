@@ -63,6 +63,7 @@ class Console:
         self._snap_locks = collections.defaultdict(threading.Lock)
         self.push_stats = {}
         self.kinds = [str(k) for k in (cfg["console"].get("kinds") or [])]
+        report.configure(cfg)
         self.rows = max(1, int(cfg["console"].get("rows") or 60))    # rows of the session shown in the page
         self.classes = {name: self._classes(name) for name in cfg["stations"]}
         self._resume_session()
@@ -268,7 +269,7 @@ class Console:
             base = f"{site}/validation/{ref}"
             out += [(self._session_path(ref), f"{base}/session.jsonl"), (rep, f"{base}/report.txt")]
             for e in cycles:                              # photos: wrong cycles and every single frame taken by hand
-                wrong = report.outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")
+                wrong = report.outcome_of(e) in ("FN", "FP", "ERR")
                 if (wrong or e.get("mode") == "shot") and REC_RE.match(e["id"]):
                     _, day, run = e["id"].split("/")
                     walk(os.path.join(self.data, e["id"]), f"{base}/cycles/{day}_{run}")
@@ -528,7 +529,7 @@ class Console:
         return {"id": e["id"], "t": e.get("t"), "cycle": e.get("cycle"), "results": e.get("results", {}),
                 "verdict": e.get("verdict", ""), "truth": e.get("truth", ""), "bottle": e.get("bottle", ""),
                 "void": bool(e.get("void")), "mode": e.get("mode", "plc"),
-                "kind": e.get("kind", "") if e.get("truth") == "defect" else "", "outcome": report.outcome(e.get("verdict"), e.get("truth")),
+                "kind": e.get("kind", "") if e.get("truth") == "defect" else "", "outcome": report.outcome_of(e),
                 "labels": len(e.get("labels", {})), "recorded": os.path.isdir(os.path.join(self.data, e["id"]))}
 
     def state(self, n=None):
@@ -557,8 +558,8 @@ class Console:
         if not name or not NAME_RE.match(name) or not os.path.exists(self._session_path(name)):
             return {"sessions": self.session_names()}
         meta, cycles = report.load_session(self._session_path(name))
-        bad = [dict(e, outcome=report.outcome(e.get("verdict"), e.get("truth"))) for e in cycles
-               if not e.get("void") and report.outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")]
+        bad = [dict(e, outcome=report.outcome_of(e)) for e in cycles
+               if not e.get("void") and report.outcome_of(e) in ("FN", "FP", "ERR")]
         bb = report.by_bottle(cycles)
         return {"name": name, "meta": meta, "summary": report.summarize(cycles), "errors": bad,
                 "bottles": report.summarize(bb) if bb else None, "kinds": report.by_kind(cycles),

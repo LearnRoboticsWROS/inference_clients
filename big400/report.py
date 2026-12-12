@@ -64,6 +64,29 @@ def outcome(v, truth):
     return "TN" if v == "OK" else "FP"
 
 
+KIND_STATIONS = {}    # {"crack_75": ["lip"]}: a defect of this type counts as caught only if one of these stations says NOK
+
+
+def configure(cfg):
+    """Read console.kind_stations from the configuration (console, tools)."""
+    KIND_STATIONS.clear()
+    for k, sts in ((cfg.get("console") or {}).get("kind_stations") or {}).items():
+        KIND_STATIONS[str(k)] = [sts] if isinstance(sts, str) else [str(x) for x in sts]
+
+
+def counted_verdict(e):
+    """The verdict that counts for the statistics. A crack on the lip rejected by the body station for dirt
+    is a bottle rejected by luck, not a crack that was found."""
+    sts = KIND_STATIONS.get(e.get("kind") or "") if e.get("truth") == "defect" else None
+    if sts and isinstance(e.get("results"), dict):
+        return verdict(e["results"], sts)
+    return e.get("verdict")
+
+
+def outcome_of(e):
+    return outcome(counted_verdict(e), e.get("truth"))
+
+
 def load_session(path):
     """Replays the event file of a session. Returns (meta, [cycle entries in order])."""
     meta, cycles = {}, {}
@@ -121,7 +144,7 @@ def by_kind(cycles, conf=0.95):
         if e.get("void") or e.get("truth") != "defect":
             continue
         k = out.setdefault(e.get("kind") or "unspecified", {"n": 0, "TP": 0, "FN": 0, "ERR": 0, "nok_by": {}})
-        k[outcome(e.get("verdict"), "defect")] += 1
+        k[outcome_of(e)] += 1
         k["n"] += 1
         for st, r in (e.get("results") or {}).items():
             if r.get("status") == "NOK":
@@ -139,7 +162,7 @@ def summarize(cycles, conf=0.95):
         if e.get("void"):
             c["void"] += 1
             continue
-        o = outcome(e.get("verdict"), e.get("truth"))
+        o = outcome_of(e)
         if o == "":
             c["no_truth"] += 1
         elif o == "ERR":
@@ -167,7 +190,7 @@ def text(meta, cycles):
              f"   -> with {int(s['conf'] * 100)}% confidence below {pct(s['miss_rate_upper'])}",
              f"good bottles rejected (false positives): {s['FP']} of {s['n_good']} = {pct(s['false_reject_rate'])}"
              f"   -> with {int(s['conf'] * 100)}% confidence below {pct(s['false_reject_upper'])}"]
-    bad = [e for e in cycles if not e.get("void") and outcome(e.get("verdict"), e.get("truth")) in ("FN", "FP", "ERR")]
+    bad = [e for e in cycles if not e.get("void") and outcome_of(e) in ("FN", "FP", "ERR")]
     kinds = by_kind(cycles)
     if kinds and set(kinds) != {"unspecified"}:
         lines += ["", "defective bottles by defect type  [stations that answered NOK]:"]
@@ -186,11 +209,11 @@ def text(meta, cycles):
                       f"   -> with {int(sb['conf'] * 100)}% confidence below {pct(sb['miss_rate_upper'])}",
                       f"  good {sb['n_good']}: rejected {sb['FP']} = {pct(sb['false_reject_rate'])}"
                       f"   -> with {int(sb['conf'] * 100)}% confidence below {pct(sb['false_reject_upper'])}"]
-            lines += [f"  {outcome(e['verdict'], e['truth']):3s}  bottle {e['bottle']:>5}  ({e['id']})" for e in bb
-                      if outcome(e["verdict"], e["truth"]) in ("FN", "FP", "ERR")]
+            lines += [f"  {outcome_of(e):3s}  bottle {e['bottle']:>5}  ({e['id']})" for e in bb
+                      if outcome_of(e) in ("FN", "FP", "ERR")]
     if bad:
         lines += ["", "cycles to look at:"]
-        lines += [f"  {outcome(e.get('verdict'), e.get('truth')):3s}  bottle {e.get('bottle') or '-':>5}  {e['id']}  {e.get('kind') or ''}  "
+        lines += [f"  {outcome_of(e):3s}  bottle {e.get('bottle') or '-':>5}  {e['id']}  {e.get('kind') or ''}  "
                   + " ".join(f"{st}={r.get('status')}" for st, r in (e.get("results") or {}).items()) for e in bad]
     return "\n".join(lines)
 
