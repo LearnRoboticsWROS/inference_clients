@@ -113,12 +113,13 @@ stations:
     ok_classes: [logo, logo_front]
   body_cl:
     type: detect
-    camera: {serial: DA7572725, fps: 25.0, exposure_us: 8000, gain: 0}      # "Body Camera-CL"
+    # fps 5 (was 25): the three cameras share one USB link and this one sees nothing useful yet;
+    # its bandwidth goes to the lip and body cameras, which get more views of the turn
+    camera: {serial: DA7572725, fps: 5.0, exposure_us: 8000, gain: 0}       # "Body Camera-CL"
     window_s: 3.5
     early_exit_on_nok: false          # validation campaign: always inspect the whole turn (same verdict)
     detector: body_cl
     capture_start_s: 0.30
     capture_stop_s: 2.25
-    capture_every: 3
     threshold: 0.60
     ok_classes: [logo, logo_front]
