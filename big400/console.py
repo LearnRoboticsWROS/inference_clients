@@ -63,6 +63,7 @@ class Console:
         self._snap_locks = collections.defaultdict(threading.Lock)
         self.push_stats = {}
         self.kinds = [str(k) for k in (cfg["console"].get("kinds") or [])]
+        self.rows = max(1, int(cfg["console"].get("rows") or 60))    # rows of the session shown in the page
         self.classes = {name: self._classes(name) for name in cfg["stations"]}
         self._resume_session()
 
@@ -530,7 +531,8 @@ class Console:
                 "kind": e.get("kind", "") if e.get("truth") == "defect" else "", "outcome": report.outcome(e.get("verdict"), e.get("truth")),
                 "labels": len(e.get("labels", {})), "recorded": os.path.isdir(os.path.join(self.data, e["id"]))}
 
-    def state(self, n=60):
+    def state(self, n=None):
+        n = int(n or self.rows)
         with self.lock:
             s = self.session
             out = {"link": self.link.connected, "stations": self.stations_state(), "data_dir": self.data,
@@ -616,7 +618,7 @@ class Handler(BaseHTTPRequestHandler):
                 page = f.read().replace(b"/*STATE0*/null", json.dumps(c.state()).replace("</", "<\\/").encode())
             return self._send(200, page, "text/html; charset=utf-8")
         if u.path == "/api/state":
-            return self._send(200, c.state(int(q.get("n", 60))))
+            return self._send(200, c.state(q.get("n")))
         if u.path == "/api/cycle":
             return self._send(200, c.cycle_detail(q["id"]))
         if u.path == "/api/report":
