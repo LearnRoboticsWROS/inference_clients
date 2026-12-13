@@ -8,6 +8,8 @@ BIG400 console: a web page for capture, manual inference, validation and labelli
 It is a client of the vision service (same Unix socket as the orchestrator) and never
 touches the cameras or the PLC itself:
 
+    Production         what the operator sees: the pictures of the bottle while it is inspected, with
+                       the boxes, the answer OK / NOK and the counters
     Capture            live view of a camera, one key = one photo on local disk
     Manual inference   one key = one inspection window; every photo is saved, raw and annotated
     Validation         every PLC cycle is listed with the answer of the system; the operator says
@@ -56,6 +58,11 @@ class Console:
         self.link = IpcClient(cfg["ipc"]["socket"], self._on_msg)
         self.lock = threading.RLock()
         self.status, self.status_t = {}, 0.0
+        self.status_wall = self.res_wall = 0.0         # production view: when the last status / result came in
+        self.last_res = {}                             # last answer of each station
+        self.count_path = os.path.join(self.data, "production_count.json")
+        self.count = self._load_count()
+        self.n_stations = sum(1 for s in cfg["stations"].values() if s["enabled"])
         self.cycles = collections.OrderedDict()        # recent cycles seen on the link, by id
         self.waiters = {}
         self.session = None
@@ -108,7 +115,8 @@ class Console:
         t = msg.get("type")
         with self.lock:
             if t == "status":
-                self.status, self.status_t = msg, time.monotonic()
+                self.status, self.status_t, self.status_wall = msg, time.monotonic(), time.time()
+                self._count_done()
             elif t == "snapshot":
                 self._deliver(("snap", msg.get("req")), msg)
             elif t == "result":
@@ -116,6 +124,8 @@ class Console:
                 c = self.cycles.setdefault(cid, {"id": cid, "cycle": msg.get("cycle"), "mode": msg.get("mode", "plc"),
                                                  "t": round(time.time(), 1), "results": {}, "recorded": []})
                 c["results"][msg["station"]] = {k: msg.get(k) for k in ("status", "frames", "elapsed_ms", "frame_ms", "note")}
+                self.res_wall = time.time()
+                self.last_res[msg["station"]] = {"status": msg.get("status"), "frames": msg.get("frames"), "mode": c["mode"]}
                 while len(self.cycles) > 300:
                     self.cycles.popitem(last=False)
                 self._deliver(("result", c["mode"], msg.get("cycle"), msg["station"]), dict(msg, id=cid))
@@ -137,6 +147,68 @@ class Console:
             out[name] = {"ready": bool(st.get("ready")), "state": st.get("state", "NO LINK"), "detail": st.get("detail", ""),
                          "window_s": s["window_s"], "classes": self.classes[name], "type": s["type"]}
         return out
+
+    # ------------------------------------------------------------------ production view
+    def _load_count(self):
+        try:
+            with open(self.count_path) as f:
+                d = json.load(f)
+            return {"since": float(d["since"]), **{k: int(d[k]) for k in ("total", "ok", "nok", "err")}}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"since": round(time.time()), "total": 0, "ok": 0, "nok": 0, "err": 0}
+
+    def _save_count(self):
+        with open(self.count_path + ".tmp", "w") as f:
+            json.dump(self.count, f)
+        os.replace(self.count_path + ".tmp", self.count_path)
+
+    def count_reset(self):
+        with self.lock:
+            self.count = {"since": round(time.time()), "total": 0, "ok": 0, "nok": 0, "err": 0}
+            self._save_count()
+
+    def _count_done(self):
+        """Bottles of the production view: a PLC cycle counts once, when every station has answered
+        (or 1.5 s after the first answer)."""
+        now, changed = time.time(), False
+        for c in list(self.cycles.values())[-8:]:
+            if c["mode"] != "plc" or c.get("counted"):
+                continue
+            if len(c["results"]) >= self.n_stations or now - c["t"] > 1.5:
+                c["counted"] = changed = True
+                v = report.verdict(c["results"], list(c["results"]))
+                self.count["total"] += 1
+                self.count[{"OK": "ok", "NOK": "nok"}.get(v, "err")] += 1
+        if changed:
+            self._save_count()
+
+    def prod_state(self):
+        """What the production view shows: is a bottle being inspected, the last answer, the counters and the
+        time of the last picture of each station (frames written by the vision service during the cycle)."""
+        with self.lock:
+            self._count_done()
+            now, st, img_t = time.time(), {}, 0.0
+            for name, s in self.stations_state().items():
+                try:
+                    t = os.path.getmtime(os.path.join(self.live_dir, f"prod_{name}.jpg"))
+                except OSError:
+                    t = 0.0
+                img_t = max(img_t, t)
+                st[name] = {"ready": s["ready"], "state": s["state"], "detail": s["detail"], "img_t": t,
+                            "last": self.last_res.get(name)}
+            running = any(s["state"] == "RUNNING" for s in st.values())
+            busy = (running and self.status_wall - self.res_wall > 0.25) or (img_t - self.res_wall > 0.6 and now - img_t < 1.0)
+            cyc = list(self.cycles.values())
+            last = None
+            if cyc:
+                c = cyc[-1]
+                last = {"cycle": c["cycle"], "mode": c["mode"], "t": c["t"],
+                        "verdict": report.verdict(c["results"], list(c["results"])),
+                        "results": {k: r.get("status") for k, r in c["results"].items()}}
+            recent = [{"cycle": c["cycle"], "t": c["t"], "verdict": report.verdict(c["results"], list(c["results"]))}
+                      for c in cyc if c["mode"] == "plc"][-40:]
+            return {"link": self.link.connected, "busy": busy, "stations": st, "last": last,
+                    "count": dict(self.count), "recent": recent}
 
     # ------------------------------------------------------------------ capture / live / manual inference
     def snapshot(self, station, save, full=False):
@@ -617,6 +689,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/":
             with open(os.path.join(HERE, "console.html"), "rb") as f:      # first state inside the page: no empty first paint
                 page = f.read().replace(b"/*STATE0*/null", json.dumps(c.state()).replace("</", "<\\/").encode())
+            page = page.replace(b"/*PROD0*/null", json.dumps(c.prod_state()).replace("</", "<\\/").encode())
             return self._send(200, page, "text/html; charset=utf-8")
         if u.path == "/api/state":
             return self._send(200, c.state(q.get("n")))
@@ -630,6 +703,13 @@ class Handler(BaseHTTPRequestHandler):
             path = c.ds.frame_path(q["id"], q["st"], q["i"])
             data = _jpeg(path, os.path.getmtime(path))
             return self._send(200, data, "image/jpeg") if data else self._send(404, {"ok": False})
+        if u.path == "/api/prod":
+            return self._send(200, c.prod_state())
+        if u.path == "/prodimg":
+            if q["st"] not in c.cfg["stations"]:
+                raise ValueError("unknown station")
+            with open(os.path.join(c.live_dir, f"prod_{q['st']}.jpg"), "rb") as f:
+                return self._send(200, f.read(), "image/jpeg")
         if u.path == "/live":
             ans = c.snapshot(q["st"], save=False)
             if not ans.get("ok"):
@@ -673,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             c.cycle_delete(b["id"])
         elif u.path == "/api/session/delete":
             c.session_delete(b.get("name"))
+        elif u.path == "/api/prod/reset":
+            c.count_reset()
         else:
             return self._send(404, {"ok": False, "note": "not found"})
         self._send(200, {"ok": True})

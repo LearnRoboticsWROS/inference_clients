@@ -118,6 +118,11 @@ def main():
     check("raw + annotated images on disk", len(glob.glob(f"{data}/{r['id']}/lip/f*.png")) == len(d["frames"])
           == len(glob.glob(f"{data}/{r['id']}/lip/annotated/f*.jpg")))
     check("frame served to the browser", http(f"/frame?id={r['id']}&st=lip&i=0")[:2] == b"\xff\xd8")
+    time.sleep(0.3)
+    p = http("/api/prod")
+    check("production view: picture of the cycle, answer of the station, manual cycle not counted",
+          p["stations"]["lip"]["img_t"] > 0 and http("/prodimg?st=lip")[:2] == b"\xff\xd8" and not p["busy"]
+          and p["stations"]["lip"]["last"]["status"] == "NOK" and p["last"]["mode"] == "manual" and p["count"]["total"] == 0, str(p))
 
     print("3. validation session")
     http("/api/session/start", {"name": "t1", "truth": "defect"})
@@ -130,6 +135,13 @@ def main():
 
     row = plc_cycle(1)
     check("defective bottle answered NOK -> TP", row["outcome"] == "TP" and row["results"]["body"]["status"] == "OK", str(row))
+    time.sleep(1.2)                                   # two stations of three were triggered: counted 1.5 s after the answer
+    p = http("/api/prod")
+    check("production view: the PLC cycle is counted once as rejected",
+          p["count"]["total"] == 1 and p["count"]["nok"] == 1 and p["last"]["verdict"] == "NOK" and p["last"]["mode"] == "plc"
+          and p["recent"][-1]["verdict"] == "NOK" and http("/api/prod")["count"]["total"] == 1, str(p["count"]))
+    http("/api/prod/reset", {})
+    check("production view: counters reset", http("/api/prod")["count"]["total"] == 0)
     FAKES["lip_cla"].answer = ("OK", 0.8)
     miss = plc_cycle(2)
     check("defective bottle answered OK -> FN", miss["outcome"] == "FN")

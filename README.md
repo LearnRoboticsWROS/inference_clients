@@ -128,6 +128,7 @@ del PLC ha sempre la precedenza e fermarla non cambia nulla per il PLC.
 
 | Scheda | Cosa fa | Dove salva |
 |---|---|---|
+| Production (scheda di apertura) | per l'operatore: le foto della bottiglia mentre viene ispezionata, con i riquadri (rosso = difetto, giallo = guardato e giudicato buono), la risposta OK / NOK e i contatori. Le foto sono scritte dal servizio visione a bassa priorità (`preview.live_fps`, 0 = spento) | contatori in `~/big400_data/production_count.json`; le foto solo in memoria (`/dev/shm/big400/prod_<stazione>.jpg`) |
 | Cattura foto | anteprima della telecamera, `spazio` = una foto | `~/big400_data/capture/<data>/`, solo in locale |
 | Inferenza manuale | `spazio` = una finestra di ispezione senza PLC; tabella con i difetti di ogni foto | `~/big400_data/cycles/<data>/<ora>_m<n>/<stazione>/` (foto raw + `annotated/`), solo in locale |
 | Validazione | ogni ciclo del PLC con la risposta del sistema; l'operatore indica se la bottiglia è difettata o buona e disegna i box | sessione in `~/big400_data/sessions/`, etichette in `~/big400_data/dataset/` e su S3 |

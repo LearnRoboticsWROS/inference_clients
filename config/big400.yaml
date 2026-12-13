@@ -29,6 +29,8 @@ upload:                           # defect images to S3, asynchronous, with a lo
 preview:                          # last inspected frame of each station, as JPEG (see tools/viewer.py)
   enabled: true
   dir: /dev/shm/big400
+  live_fps: 5                     # production view of the console: pictures per second drawn during a cycle (0 = off)
+  live_max_w: 800                 # those pictures are at most this wide, pixels
 
 data_dir: ~/big400_data           # recorded cycles, captured photos, validation sessions, labelled dataset
 

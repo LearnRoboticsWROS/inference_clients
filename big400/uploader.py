@@ -20,6 +20,7 @@ import uuid
 from datetime import datetime, timezone
 
 import cv2
+import numpy as np
 
 from . import config as cfgmod
 from .models import to_bgr
@@ -65,6 +66,30 @@ def render(work, preds, th, ok_classes, hud):
     return out
 
 
+LIVE_RED, LIVE_YELLOW = (60, 60, 235), (40, 200, 240)
+
+
+def render_live(work, boxes, max_w):
+    """Reduced picture for the production view of the console: cheap enough to be drawn during a cycle.
+    boxes: x, y, width, height of the centre format in pixels of `work`, text, defect."""
+    step = max(1, -(-work.shape[1] // max(1, int(max_w))))     # one pixel in `step`: no filtering, almost free
+    k = 1.0 / step
+    img = work if step == 1 else np.ascontiguousarray(work[::step, ::step])
+    out = to_bgr(img)
+    if out is work:
+        out = out.copy()
+    hh, ww = out.shape[:2]
+    for b in boxes or []:
+        x0, y0 = int((b["x"] - b["width"] / 2) * k), int((b["y"] - b["height"] / 2) * k)
+        x1, y1 = int((b["x"] + b["width"] / 2) * k), int((b["y"] + b["height"] / 2) * k)
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(ww - 1, x1), min(hh - 1, y1)
+        color = LIVE_RED if b.get("defect") else LIVE_YELLOW
+        cv2.rectangle(out, (x0, y0), (x1, y1), color, 3 if b.get("defect") else 1)
+        if b.get("text"):
+            cv2.putText(out, b["text"], (x0, y0 - 8 if y0 > 24 else y1 + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
+    return out
+
+
 def _tag_string(tags):
     return "&".join(f"{str(k).replace(' ', '_')}={str(v).replace(' ', '_')}" for k, v in tags.items())
 
@@ -80,6 +105,9 @@ class Uploader(threading.Thread):
         self._q = queue.Queue(maxsize=int(self.ucfg["queue_max"]))
         self._previews = {}
         self._wake = threading.Event()
+        self.live_max_w = int(cfg["preview"].get("live_max_w") or 800)
+        self._lives = {}
+        self._live_wake = threading.Event()
         self._s3 = None
         self._next_retry = 0.0
         self.stats = {"queued": 0, "dropped": 0, "uploaded": 0, "failed": 0, "spooled": 0}
@@ -102,11 +130,37 @@ class Uploader(threading.Thread):
             self._previews[station] = (work, preds, th, ok_classes, hud)
             self._wake.set()
 
+    def submit_live(self, station, work, boxes):
+        """Frame of the production view of the console: the latest one wins, the station never waits."""
+        if self.preview_dir:
+            self._lives[station] = (work, boxes)
+            self._live_wake.set()
+
     # ---- worker ------------------------------------------------------------
+    def _live_loop(self):
+        """Own thread: the live view keeps moving while an image is being sent to S3. Low priority (on Linux a
+        thread has its own nice value): the inspection always goes first."""
+        try:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+        except (OSError, AttributeError):
+            pass
+        while True:
+            self._live_wake.wait()
+            self._live_wake.clear()
+            for station in list(self._lives):
+                try:
+                    work, boxes = self._lives.pop(station)
+                    tmp = os.path.join(self.preview_dir, f".prod_{station}.jpg")
+                    cv2.imwrite(tmp, render_live(work, boxes, self.live_max_w), [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+                    os.replace(tmp, os.path.join(self.preview_dir, f"prod_{station}.jpg"))
+                except Exception:
+                    log.exception("live view frame of %s", station)
+
     def run(self):
         os.makedirs(self.spool, exist_ok=True)
         if self.preview_dir:
             os.makedirs(self.preview_dir, exist_ok=True)
+            threading.Thread(target=self._live_loop, name="live-view", daemon=True).start()
         while True:
             self._wake.wait(timeout=30.0)
             self._wake.clear()

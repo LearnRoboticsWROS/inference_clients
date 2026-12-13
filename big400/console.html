@@ -46,13 +46,25 @@
   .stat b { font-size:22px; display:block; } .stat { min-width:120px; }
   pre { background:#11141a; padding:12px; border-radius:6px; overflow:auto; font-size:13px; }
   .scroll { max-height:68vh; overflow:auto; }
+  #p-banner { flex:1 1 420px; font-size:46px; font-weight:800; line-height:1.15; padding:14px 22px; border-radius:8px; background:var(--panel); border:2px solid var(--line); }
+  #p-banner.good { background:#143524; border-color:var(--ok); } #p-banner.bad { background:#541c22; border-color:var(--nok); }
+  #p-banner.warn { background:#4a3712; border-color:var(--warn); } #p-banner.run { border-color:var(--acc); }
+  #p-banner small { display:block; font-size:15px; font-weight:400; color:var(--dim); margin-top:4px; }
+  #tab-prod .stat { min-width:92px; } #tab-prod .stat b { font-size:30px; }
+  #p-cams { display:grid; gap:12px; }
+  .p-cam { background:var(--panel); border:2px solid var(--line); border-radius:8px; padding:8px; min-width:0; }
+  .p-cam.s-OK { border-color:var(--ok); } .p-cam.s-NOK { border-color:var(--nok); } .p-cam.s-ERR { border-color:var(--warn); }
+  .p-cam h3 { margin:0 0 6px; font-size:15px; display:flex; justify-content:space-between; }
+  .p-cam img { width:100%; height:58vh; object-fit:contain; background:#000; display:block; border-radius:4px; }
+  .strip i.g { background:var(--ok); }
 </style>
 </head>
 <body>
 <header>
   <h1>BIG400</h1>
   <nav>
-    <button data-tab="val" class="on">Validation</button>
+    <button data-tab="prod">Production</button>
+    <button data-tab="val">Validation</button>
     <button data-tab="man">Manual inference</button>
     <button data-tab="cap">Capture</button>
     <button data-tab="rep">Report</button>
@@ -63,8 +75,27 @@
 </header>
 <main>
 
+<!-- ============================================================ production -->
+<section id="tab-prod">
+  <div class="row" style="align-items:stretch;margin-bottom:12px">
+    <div id="p-banner"><span>&nbsp;</span><small></small></div>
+    <div class="panel row" style="align-items:center;gap:20px">
+      <div class="stat"><span class="dim small">Bottles</span><b id="p-total">0</b></div>
+      <div class="stat"><span class="dim small">Accepted</span><b id="p-ok" class="OK">0</b></div>
+      <div class="stat"><span class="dim small">Rejected</span><b id="p-nok" class="NOK">0</b></div>
+      <div class="stat"><span class="dim small">No answer</span><b id="p-err">0</b></div>
+      <div><span class="dim small" id="p-since"></span><br><button class="b" id="p-reset" style="margin-top:4px">Reset counters</button></div>
+    </div>
+  </div>
+  <div id="p-cams"></div>
+  <div class="row" style="align-items:center;margin-top:10px">
+    <span class="dim small">Last bottles</span><span id="p-recent" class="strip" style="margin:0"></span>
+    <span class="dim small" style="margin-left:auto">red box = defect &middot; yellow box = looked at, no defect</span>
+  </div>
+</section>
+
 <!-- ============================================================ validation -->
-<section id="tab-val" class="on">
+<section id="tab-val">
   <div class="panel" style="margin-bottom:12px">
     <div class="row" style="align-items:center">
       <span id="sess-off">
@@ -179,16 +210,20 @@ const api = async (path, body) => {
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hhmmss = t => t ? new Date(t * 1000).toTimeString().slice(0, 8) : "";
 const pct = v => v == null ? "n/a" : (100 * v).toFixed(2) + "%";
-let S = /*STATE0*/null, tab = "val", selId = null, followLast = true;
+let S = /*STATE0*/null, tab = "prod", selId = null, followLast = true;
+const P0 = /*PROD0*/null;
 
-// ------------------------------------------------------------------ tabs
-$$("nav button").forEach(b => b.onclick = () => {
-  tab = b.dataset.tab;
-  $$("nav button").forEach(x => x.classList.toggle("on", x === b));
-  $$("section").forEach(x => x.classList.toggle("on", x.id === "tab-" + tab));
-  if (tab === "rep") loadReport();
-  if (tab === "cap") liveLoop();
-});
+// ------------------------------------------------------------------ tabs (the address keeps the tab: #prod, #val, ...)
+function showTab(t) {
+  tab = t;
+  history.replaceState(null, "", "#" + t);
+  $$("nav button").forEach(x => x.classList.toggle("on", x.dataset.tab === t));
+  $$("section").forEach(x => x.classList.toggle("on", x.id === "tab-" + t));
+  if (t === "rep") loadReport();
+  if (t === "cap") liveLoop();
+  if (t === "prod") prodLoop();
+}
+$$("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 // ------------------------------------------------------------------ frame viewer + label editor
 class Viewer {
@@ -495,6 +530,60 @@ $("#man-del").onclick = async () => {
   await api("/api/cycle/delete", {id:vMan.id}); vMan.clear(); $("#man-rows").innerHTML = ""; $("#man-sum").textContent = "Deleted."; $("#man-msg").textContent = ""; $("#man-del").style.display = $("#man-up").style.display = "none";
 };
 
+// ------------------------------------------------------------------ production: pictures of the cycle while it runs
+let prodOn = false, prodBuilt = "";
+const prodT = {};
+async function renderProd(p) {
+  const names = Object.keys(p.stations);
+  if (prodBuilt !== names.join()) {
+    prodBuilt = names.join();
+    $("#p-cams").style.gridTemplateColumns = names.map(n => /lip/.test(n) ? "5fr" : "7fr").join(" ");
+    $("#p-cams").innerHTML = names.map(n => `<div class="p-cam" data-st="${esc(n)}"><h3><span>${esc(n.toUpperCase())}</span><span class="p-res"></span></h3><img alt=""${p.stations[n].img_t ? ` src="/prodimg?st=${esc(n)}&t=${p.stations[n].img_t}"` : ""}></div>`).join("");
+    names.forEach(n => prodT[n] = p.stations[n].img_t);
+  }
+  const down = names.filter(n => !p.stations[n].ready && p.stations[n].state !== "RUNNING"), L = p.last;
+  let cls = "", head = "READY", sub = "waiting for the first bottle";
+  if (!p.link) { cls = "warn"; head = "NOT READY"; sub = "vision service not connected: it restarts by itself, wait a few seconds"; }
+  else if (down.length) { cls = "warn"; head = "NOT READY"; sub = down.map(n => `${n}: ${p.stations[n].state} ${p.stations[n].detail}`).join(" · "); }
+  else if (p.busy) { cls = "run"; head = "INSPECTING…"; sub = "bottle in rotation"; }
+  else if (L) {
+    const bad = Object.entries(L.results).filter(([k, v]) => v !== "OK").map(([k, v]) => `${k} ${v}`).join(", ");
+    head = L.verdict === "OK" ? "OK" : L.verdict === "NOK" ? "NOK" : "NO ANSWER";
+    cls = L.verdict === "OK" ? "good" : L.verdict === "NOK" ? "bad" : "warn";
+    sub = (L.verdict === "OK" ? "bottle accepted" : L.verdict === "NOK" ? "bottle rejected: " + bad : "no valid answer: " + bad)
+        + ` · ${hhmmss(L.t)} · cycle ${L.cycle}` + (L.mode !== "plc" ? " · manual test, not counted" : "");
+  }
+  const b = $("#p-banner"); b.className = cls; b.querySelector("span").textContent = head; b.querySelector("small").textContent = sub;
+  const c = p.count;
+  $("#p-total").textContent = c.total; $("#p-ok").textContent = c.ok; $("#p-err").textContent = c.err;
+  $("#p-nok").textContent = c.nok + (c.total ? ` (${(100 * c.nok / c.total).toFixed(1)}%)` : "");
+  $("#p-since").textContent = "since " + new Date(c.since * 1000).toLocaleString();
+  $("#p-recent").innerHTML = p.recent.map(r => `<i class="${r.verdict === "OK" ? "g" : r.verdict === "NOK" ? "d" : "c"}" title="cycle ${r.cycle} · ${hhmmss(r.t)} · ${r.verdict}"></i>`).join("");
+  for (const n of names) {
+    const s = p.stations[n], box = $(`.p-cam[data-st="${n}"]`), st = s.last && !p.busy ? s.last.status : "";
+    const k = st === "OK" || st === "NOK" ? st : "ERR";
+    box.className = "p-cam" + (st ? " s-" + k : "");
+    box.querySelector(".p-res").innerHTML = p.busy ? `<span class="dim">inspecting…</span>` : s.last ? `<span class="${k}">${esc(st)}</span> <span class="dim small">${s.last.frames ?? 0} photos</span>` : "";
+    if (s.img_t && s.img_t !== prodT[n]) {
+      prodT[n] = s.img_t;
+      try {
+        const r = await fetch(`/prodimg?st=${n}&t=${s.img_t}`);
+        if (r.ok) { const img = box.querySelector("img"), u = URL.createObjectURL(await r.blob()), old = img.src; img.src = u; if (old.startsWith("blob:")) URL.revokeObjectURL(old); }
+      } catch (e) {}
+    }
+  }
+}
+async function prodLoop() {
+  if (prodOn) return; prodOn = true;
+  while (tab === "prod") {
+    try { await renderProd(await api("/api/prod")); }
+    catch (e) { const b = $("#p-banner"); b.className = "warn"; b.querySelector("span").textContent = "NOT READY"; b.querySelector("small").textContent = "console service not reachable: it restarts by itself"; }
+    await new Promise(r => setTimeout(r, 150));
+  }
+  prodOn = false;
+}
+$("#p-reset").onclick = () => { if (confirm("Reset the production counters to zero?")) api("/api/prod/reset", {}); };
+
 // ------------------------------------------------------------------ capture
 let liveOn = false;
 async function liveLoop() {
@@ -571,6 +660,10 @@ document.addEventListener("keydown", e => {
     if (rows[j]) select(rows[j].id, true); e.preventDefault(); renderVal();
   }
 });
+
+// ------------------------------------------------------------------ first tab: the one in the address, else production
+if (P0) renderProd(P0);
+{ const h = location.hash.slice(1); showTab(/^[a-z]+$/.test(h) && $(`nav button[data-tab="${h}"]`) ? h : "prod"); }
 </script>
 </body>
 </html>

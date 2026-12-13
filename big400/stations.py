@@ -117,6 +117,9 @@ class Station(threading.Thread):
         self._trig_evt = threading.Event()
         self._stop_evt = threading.Event()
         self._est = 0.3            # expected seconds per frame, updated from measurements
+        fps = float(self.cfg["preview"].get("live_fps") or 0) if self.cfg["preview"]["enabled"] else 0.0
+        self.live_dt = 1.0 / fps if fps > 0 else None      # production view of the console: frames during the cycle
+        self._live_t = 0.0
         self._bad_grabs = 0
         self.alive_t = time.monotonic()
 
@@ -368,6 +371,9 @@ class Station(threading.Thread):
             self._est = 0.7 * self._est + 0.3 * dt if dt < self._est else dt
             frames += 1
             last = res
+            if self.live_dt and (res["defect"] or t_f - self._live_t >= self.live_dt):
+                self._live_t = t_f
+                self.uploader.submit_live(self.sname, res["work"], self._live_boxes(res))
             if keep is not None and len(keep) < keep_max and (res["defect"] or (frames - 1) % every == 0):
                 keep.append((res["work"], dict(self._frame_summary(res), t_ms=round((t_shot - t0) * 1000.0, 1),
                                                infer_ms=round(dt * 1000.0, 1))))
@@ -410,6 +416,8 @@ class Station(threading.Thread):
                 self.uploader.submit_defect(self._upload_job(shown, hud))
             self.uploader.submit_preview(self.sname, shown["work"], shown["preds"], shown["th"],
                                          self.scfg.get("ok_classes", ()), hud)
+            if self.live_dt:                       # the frame that stays on the production view until the next bottle
+                self.uploader.submit_live(self.sname, shown["work"], self._live_boxes(shown))
         if keep:
             self.recorder.submit({
                 "rec": trig["rec"], "station": self.sname, "frames": keep, "annotate": manual,
@@ -437,6 +445,10 @@ class Station(threading.Thread):
     def inspect_work(self, work, deadline):
         """Verdict on one image already cropped for the models (see _work)."""
         raise NotImplementedError
+
+    def _live_boxes(self, res):
+        """Boxes of the production view for one inspected frame (see uploader.render_live)."""
+        return []
 
     def _hud_models(self):
         return []
@@ -475,6 +487,10 @@ class DetectStation(Station):
     def inspect_work(self, work, deadline):
         preds = self.detector.detect(work, timeout_s=deadline - time.monotonic() + 0.2)
         return {"defect": any(self._is_defect(p) for p in preds), "work": work, "preds": preds, "th": self.th}
+
+    def _live_boxes(self, res):
+        return [dict(_slim(p), defect=True, text=f"{p['class']} {p['confidence']:.2f}")
+                for p in res["preds"] if self._is_defect(p)]
 
     def _frame_summary(self, res):
         return {"defect": res["defect"], "preds": [_slim(p) for p in res["preds"]],
@@ -540,6 +556,9 @@ class LipCascadeStation(Station):
                 nok.append({"det": det, "bbox": bbox, "patch": patch, "label": label, "conf": conf, "rank": i})
         return {"defect": bool(nok), "work": work, "preds": preds, "th": self.det_th, "nok": nok, "n_cand": len(cands),
                 "cands": seen}
+
+    def _live_boxes(self, res):                    # red: crack for the classifier; yellow: looked at, judged fine
+        return [dict(c["det"], defect=c["nok"], text=f"crack {c['conf']:.2f}" if c["nok"] else "") for c in res["cands"]]
 
     def _frame_summary(self, res):
         return {"defect": res["defect"], "preds": [_slim(p) for p in res["preds"]], "cands": res["cands"],

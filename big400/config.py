@@ -39,7 +39,7 @@ DEFAULTS = {
         "connect_timeout_s": 3.0,
         "read_timeout_s": 15.0,
     },
-    "preview": {"enabled": True, "dir": "/dev/shm/big400"},
+    "preview": {"enabled": True, "dir": "/dev/shm/big400", "live_fps": 5, "live_max_w": 800},
     "data_dir": "~/big400_data",           # recorded cycles, captured photos, sessions, labelled dataset
     "record": {"enabled": False, "stations": ["lip"], "keep_cycles": 200, "min_free_gb": 15, "max_frames": 120, "every": {}},
     "console": {"bind_ip": "0.0.0.0", "port": 8080, "judged": ["lip"],
